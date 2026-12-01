@@ -98,7 +98,7 @@ extern int spa_parity_ioc_label(spa_t *, uint64_t vdev, uint64_t txg,
 /* the optional ZPARITY_VDEV input, or the first data column */
 extern uint64_t spa_parity_ioc_vdev(nvlist_t *innvl);
 extern int spa_parity_ioc_applied(spa_t *, uint64_t set_guid,
-	uint64_t generation, uint64_t txg);
+	uint64_t generation, uint64_t txg, const uint64_t *root);
 extern int spa_parity_ioc_drop(spa_t *, uint64_t set_guid,
 	uint64_t generation);
 extern int spa_parity_ioc_reclaim(spa_t *, uint64_t txg,

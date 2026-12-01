@@ -99,16 +99,22 @@
     <elf-symbol name='lzc_ioctl_fd' type='func-type' binding='global-binding' visibility='default-visibility' is-defined='yes'/>
     <elf-symbol name='lzc_load_key' type='func-type' binding='global-binding' visibility='default-visibility' is-defined='yes'/>
     <elf-symbol name='lzc_parity_applied' type='func-type' binding='global-binding' visibility='default-visibility' is-defined='yes'/>
+    <elf-symbol name='lzc_parity_applied_root' type='func-type' binding='global-binding' visibility='default-visibility' is-defined='yes'/>
     <elf-symbol name='lzc_parity_applied_set' type='func-type' binding='global-binding' visibility='default-visibility' is-defined='yes'/>
     <elf-symbol name='lzc_parity_blocks' type='func-type' binding='global-binding' visibility='default-visibility' is-defined='yes'/>
+    <elf-symbol name='lzc_parity_blocks_vdev' type='func-type' binding='global-binding' visibility='default-visibility' is-defined='yes'/>
     <elf-symbol name='lzc_parity_blocks_windows' type='func-type' binding='global-binding' visibility='default-visibility' is-defined='yes'/>
+    <elf-symbol name='lzc_parity_blocks_windows_vdev' type='func-type' binding='global-binding' visibility='default-visibility' is-defined='yes'/>
     <elf-symbol name='lzc_parity_current' type='func-type' binding='global-binding' visibility='default-visibility' is-defined='yes'/>
+    <elf-symbol name='lzc_parity_current_vdev' type='func-type' binding='global-binding' visibility='default-visibility' is-defined='yes'/>
     <elf-symbol name='lzc_parity_drop' type='func-type' binding='global-binding' visibility='default-visibility' is-defined='yes'/>
     <elf-symbol name='lzc_parity_drop_set' type='func-type' binding='global-binding' visibility='default-visibility' is-defined='yes'/>
     <elf-symbol name='lzc_parity_info' type='func-type' binding='global-binding' visibility='default-visibility' is-defined='yes'/>
     <elf-symbol name='lzc_parity_info_txg' type='func-type' binding='global-binding' visibility='default-visibility' is-defined='yes'/>
     <elf-symbol name='lzc_parity_label' type='func-type' binding='global-binding' visibility='default-visibility' is-defined='yes'/>
+    <elf-symbol name='lzc_parity_label_vdev' type='func-type' binding='global-binding' visibility='default-visibility' is-defined='yes'/>
     <elf-symbol name='lzc_parity_map' type='func-type' binding='global-binding' visibility='default-visibility' is-defined='yes'/>
+    <elf-symbol name='lzc_parity_map_vdev' type='func-type' binding='global-binding' visibility='default-visibility' is-defined='yes'/>
     <elf-symbol name='lzc_parity_provider_register' type='func-type' binding='global-binding' visibility='default-visibility' is-defined='yes'/>
     <elf-symbol name='lzc_parity_read' type='func-type' binding='global-binding' visibility='default-visibility' is-defined='yes'/>
     <elf-symbol name='lzc_parity_read_index' type='func-type' binding='global-binding' visibility='default-visibility' is-defined='yes'/>
@@ -4228,6 +4234,15 @@
       <parameter type-id='37e3bd22' name='match'/>
       <return type-id='95e97e5e'/>
     </function-decl>
+    <function-decl name='lzc_parity_map_vdev' mangled-name='lzc_parity_map_vdev' visibility='default' binding='global' size-in-bits='64' elf-symbol-id='lzc_parity_map_vdev'>
+      <parameter type-id='80f4b756' name='pool'/>
+      <parameter type-id='9c313c2d' name='vdev'/>
+      <parameter type-id='9c313c2d' name='txg'/>
+      <parameter type-id='9c313c2d' name='from_offset'/>
+      <parameter type-id='9c313c2d' name='max_ranges'/>
+      <parameter type-id='857bb57e' name='out'/>
+      <return type-id='95e97e5e'/>
+    </function-decl>
     <function-decl name='lzc_parity_map' mangled-name='lzc_parity_map' visibility='default' binding='global' size-in-bits='64' elf-symbol-id='lzc_parity_map'>
       <parameter type-id='80f4b756' name='pool'/>
       <parameter type-id='9c313c2d' name='txg'/>
@@ -4236,10 +4251,30 @@
       <parameter type-id='857bb57e' name='out'/>
       <return type-id='95e97e5e'/>
     </function-decl>
+    <function-decl name='lzc_parity_blocks_vdev' mangled-name='lzc_parity_blocks_vdev' visibility='default' binding='global' size-in-bits='64' elf-symbol-id='lzc_parity_blocks_vdev'>
+      <parameter type-id='80f4b756' name='pool'/>
+      <parameter type-id='9c313c2d' name='vdev'/>
+      <parameter type-id='9c313c2d' name='txg'/>
+      <parameter type-id='9c313c2d' name='from_offset'/>
+      <parameter type-id='9c313c2d' name='max_entries'/>
+      <parameter type-id='857bb57e' name='out'/>
+      <return type-id='95e97e5e'/>
+    </function-decl>
     <function-decl name='lzc_parity_blocks' mangled-name='lzc_parity_blocks' visibility='default' binding='global' size-in-bits='64' elf-symbol-id='lzc_parity_blocks'>
       <parameter type-id='80f4b756' name='pool'/>
       <parameter type-id='9c313c2d' name='txg'/>
       <parameter type-id='9c313c2d' name='from_offset'/>
+      <parameter type-id='9c313c2d' name='max_entries'/>
+      <parameter type-id='857bb57e' name='out'/>
+      <return type-id='95e97e5e'/>
+    </function-decl>
+    <function-decl name='lzc_parity_blocks_windows_vdev' mangled-name='lzc_parity_blocks_windows_vdev' visibility='default' binding='global' size-in-bits='64' elf-symbol-id='lzc_parity_blocks_windows_vdev'>
+      <parameter type-id='80f4b756' name='pool'/>
+      <parameter type-id='9c313c2d' name='vdev'/>
+      <parameter type-id='9c313c2d' name='txg'/>
+      <parameter type-id='713a56f5' name='windows'/>
+      <parameter type-id='3502e3ff' name='nwin'/>
+      <parameter type-id='713a56f5' name='resume_in'/>
       <parameter type-id='9c313c2d' name='max_entries'/>
       <parameter type-id='857bb57e' name='out'/>
       <return type-id='95e97e5e'/>
@@ -4254,9 +4289,23 @@
       <parameter type-id='857bb57e' name='out'/>
       <return type-id='95e97e5e'/>
     </function-decl>
+    <function-decl name='lzc_parity_current_vdev' mangled-name='lzc_parity_current_vdev' visibility='default' binding='global' size-in-bits='64' elf-symbol-id='lzc_parity_current_vdev'>
+      <parameter type-id='80f4b756' name='pool'/>
+      <parameter type-id='9c313c2d' name='vdev'/>
+      <parameter type-id='9c313c2d' name='offset'/>
+      <parameter type-id='857bb57e' name='out'/>
+      <return type-id='95e97e5e'/>
+    </function-decl>
     <function-decl name='lzc_parity_current' mangled-name='lzc_parity_current' visibility='default' binding='global' size-in-bits='64' elf-symbol-id='lzc_parity_current'>
       <parameter type-id='80f4b756' name='pool'/>
       <parameter type-id='9c313c2d' name='offset'/>
+      <parameter type-id='857bb57e' name='out'/>
+      <return type-id='95e97e5e'/>
+    </function-decl>
+    <function-decl name='lzc_parity_label_vdev' mangled-name='lzc_parity_label_vdev' visibility='default' binding='global' size-in-bits='64' elf-symbol-id='lzc_parity_label_vdev'>
+      <parameter type-id='80f4b756' name='pool'/>
+      <parameter type-id='9c313c2d' name='vdev'/>
+      <parameter type-id='9c313c2d' name='txg'/>
       <parameter type-id='857bb57e' name='out'/>
       <return type-id='95e97e5e'/>
     </function-decl>
@@ -4271,6 +4320,14 @@
       <parameter type-id='9c313c2d' name='set_guid'/>
       <parameter type-id='9c313c2d' name='generation'/>
       <parameter type-id='9c313c2d' name='txg'/>
+      <return type-id='95e97e5e'/>
+    </function-decl>
+    <function-decl name='lzc_parity_applied_root' mangled-name='lzc_parity_applied_root' visibility='default' binding='global' size-in-bits='64' elf-symbol-id='lzc_parity_applied_root'>
+      <parameter type-id='80f4b756' name='pool'/>
+      <parameter type-id='9c313c2d' name='set_guid'/>
+      <parameter type-id='9c313c2d' name='generation'/>
+      <parameter type-id='9c313c2d' name='txg'/>
+      <parameter type-id='713a56f5' name='root'/>
       <return type-id='95e97e5e'/>
     </function-decl>
     <function-decl name='lzc_parity_applied' mangled-name='lzc_parity_applied' visibility='default' binding='global' size-in-bits='64' elf-symbol-id='lzc_parity_applied'>

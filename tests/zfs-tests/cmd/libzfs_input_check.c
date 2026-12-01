@@ -2807,6 +2807,81 @@ test_parity_apply_last(const char *pool)
 }
 
 /*
+ * --parity-apply-root (#238): APPLIED of the newest record txg with a wrong
+ * root checksum must get ESTALE and release nothing; with the root that INFO
+ * gives for that txg it must succeed.
+ */
+static int
+test_parity_apply_root(const char *pool)
+{
+	nvlist_t *out = NULL;
+	uint64_t last, generation, guid, pool_guid, applied;
+	uint64_t *cksum, root[4], wrong[4];
+	uint_t n;
+	int error;
+
+	error = lzc_parity_info(pool, &out);
+	if (error != 0) {
+		(void) fprintf(stderr, "parity INFO failed: %s\n",
+		    strerror(error));
+		return (1);
+	}
+	generation = fnvlist_lookup_uint64(out, ZPARITY_GENERATION);
+	guid = fnvlist_lookup_uint64(out, ZPARITY_SET_GUID);
+	pool_guid = fnvlist_lookup_uint64(out, ZPARITY_POOL_GUID);
+	last = fnvlist_lookup_uint64(out, ZPARITY_LAST_TXG);
+	fnvlist_free(out);
+	if (guid == 0) {
+		guid = pool_guid ^ 0x6b6b6b6b6b6b6b6bULL;
+		if (guid == 0)
+			guid = 1;
+	}
+	if (last == 0) {
+		(void) fprintf(stderr, "the pool has no record\n");
+		return (1);
+	}
+	out = NULL;
+	error = lzc_parity_info_txg(pool, &last, &out);
+	if (error != 0 || nvlist_lookup_uint64_array(out, ZPARITY_TXG_CKSUM,
+	    &cksum, &n) != 0 || n != 4) {
+		(void) fprintf(stderr, "parity INFO has no root of txg %llu\n",
+		    (u_longlong_t)last);
+		fnvlist_free(out);
+		return (1);
+	}
+	memcpy(root, cksum, sizeof (root));
+	fnvlist_free(out);
+	memcpy(wrong, root, sizeof (wrong));
+	wrong[0] ^= 1;
+
+	error = lzc_parity_applied_root(pool, guid, generation, last, wrong);
+	if (error != ESTALE) {
+		(void) fprintf(stderr, "APPLIED of txg %llu with a wrong root "
+		    "returned %d, not ESTALE\n", (u_longlong_t)last, error);
+		return (1);
+	}
+	out = NULL;
+	if (lzc_parity_info(pool, &out) != 0)
+		return (1);
+	applied = fnvlist_lookup_uint64(out, ZPARITY_APPLIED_TXG);
+	fnvlist_free(out);
+	if (applied >= last) {
+		(void) fprintf(stderr, "the refused APPLIED moved the applied "
+		    "txg to %llu\n", (u_longlong_t)applied);
+		return (1);
+	}
+	error = lzc_parity_applied_root(pool, guid, generation, last, root);
+	if (error != 0) {
+		(void) fprintf(stderr, "APPLIED with the right root failed: "
+		    "%s\n", strerror(error));
+		return (1);
+	}
+	(void) printf("refused wrong root, applied %llu\n",
+	    (u_longlong_t)last);
+	return (0);
+}
+
+/*
  * --parity-history-gap: the oldest record is newer than the txg after the
  * applied one (the txgs between had no record).  MAP and BLOCKS must still
  * serve the applied txg: a rebuild reads each surviving pool there.  Before
@@ -3476,6 +3551,7 @@ main(int argc, const char *argv[])
 	boolean_t parity_label_all = B_FALSE;
 	boolean_t parity_apply = B_FALSE;
 	boolean_t parity_apply_last = B_FALSE;
+	boolean_t parity_apply_root = B_FALSE;
 	boolean_t parity_history_gap = B_FALSE;
 	boolean_t parity_blocks_read = B_FALSE;
 	boolean_t parity_readv = B_FALSE;
@@ -3533,6 +3609,10 @@ main(int argc, const char *argv[])
 	    strcmp(argv[1], "--parity-apply-last") == 0) {
 		pool = argv[2];
 		parity_apply_last = B_TRUE;
+	} else if (argc == 3 &&
+	    strcmp(argv[1], "--parity-apply-root") == 0) {
+		pool = argv[2];
+		parity_apply_root = B_TRUE;
 	} else if (argc == 3 &&
 	    strcmp(argv[1], "--parity-history-gap") == 0) {
 		pool = argv[2];
@@ -3627,6 +3707,8 @@ main(int argc, const char *argv[])
 		unexpected_failures = test_parity_apply(pool) != 0;
 	else if (parity_apply_last)
 		unexpected_failures = test_parity_apply_last(pool) != 0;
+	else if (parity_apply_root)
+		unexpected_failures = test_parity_apply_root(pool) != 0;
 	else if (parity_history_gap)
 		unexpected_failures = test_parity_history_gap(pool) != 0;
 	else if (parity_blocks_read)

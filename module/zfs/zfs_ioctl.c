@@ -5066,6 +5066,7 @@ static const zfs_ioc_key_t zfs_keys_parity_applied[] = {
 	{ZPARITY_SET_GUID,	DATA_TYPE_UINT64,	0},
 	{ZPARITY_GENERATION,	DATA_TYPE_UINT64,	0},
 	{ZPARITY_TXG,		DATA_TYPE_UINT64,	0},
+	{ZPARITY_TXG_CKSUM,	DATA_TYPE_UINT64_ARRAY,	ZK_OPTIONAL},
 };
 
 static const zfs_ioc_key_t zfs_keys_parity_repair[] = {
@@ -5248,14 +5249,24 @@ zfs_ioc_parity_dispatch(zfs_ioc_t ioc, const char *poolname,
 		error = spa_parity_ioc_label(spa, spa_parity_ioc_vdev(innvl),
 		    fnvlist_lookup_uint64(innvl, ZPARITY_TXG), outnvl);
 		break;
-	case ZFS_IOC_PARITY_APPLIED:
+	case ZFS_IOC_PARITY_APPLIED: {
+		/* #238: the root checksum of the txg, when the caller has it */
+		uint64_t *root = NULL;
+		uint_t nroot = 0;
+
+		if (nvlist_lookup_uint64_array(innvl, ZPARITY_TXG_CKSUM,
+		    &root, &nroot) == 0 && nroot != 4) {
+			error = SET_ERROR(EINVAL);
+			break;
+		}
 		error = spa_parity_ioc_applied(spa,
 		    fnvlist_lookup_uint64(innvl, ZPARITY_SET_GUID),
 		    fnvlist_lookup_uint64(innvl, ZPARITY_GENERATION),
-		    fnvlist_lookup_uint64(innvl, ZPARITY_TXG));
+		    fnvlist_lookup_uint64(innvl, ZPARITY_TXG), root);
 		if (error == 0)
 			zfs_ioc_parity_version(outnvl);
 		break;
+	}
 	case ZFS_IOC_PARITY_REPAIR:
 		error = spa_parity_ioc_repair(spa,
 		    fnvlist_lookup_uint64(innvl, ZPARITY_REQUEST), data, len,

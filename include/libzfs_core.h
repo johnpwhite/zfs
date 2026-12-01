@@ -201,6 +201,10 @@ _LIBZFS_CORE_H int lzc_parity_label_vdev(const char *, uint64_t, uint64_t,
 _LIBZFS_CORE_H int lzc_parity_applied(const char *, uint64_t, uint64_t);
 _LIBZFS_CORE_H int lzc_parity_applied_set(const char *, uint64_t, uint64_t,
 	uint64_t);
+/* #238: APPLIED with the root checksum (4 words) of the txg; NULL = none */
+#define	LZC_PARITY_APPLIED_ROOT	1
+_LIBZFS_CORE_H int lzc_parity_applied_root(const char *, uint64_t, uint64_t,
+	uint64_t, const uint64_t *);
 _LIBZFS_CORE_H int lzc_parity_repair(const char *, uint64_t, const void *,
     size_t, boolean_t *);
 _LIBZFS_CORE_H int lzc_parity_provider_register(uint64_t);

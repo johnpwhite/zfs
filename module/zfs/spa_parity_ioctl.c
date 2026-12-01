@@ -2691,10 +2691,18 @@ spa_parity_ioc_label(spa_t *spa, uint64_t vdev, uint64_t txg, nvlist_t *out)
  * APPLIED and DROP.  A stale generation gets ESTALE.  A different set GUID
  * gets ZFS_ERR_PARITY_SET_MISMATCH.  APPLIED also refuses a txg that has not
  * synced yet.  The release itself is the core's.
+ *
+ * #238 (NF-4): root, when not NULL, is the root block checksum of txg as the
+ * caller saw it.  A txg that this pool knows (spa_parity_lineage()) with
+ * another root is another history: an image restore, a clone, or records
+ * on an old base.  Such an ack would release space that parity still needs,
+ * so it gets ESTALE, and the caller must resync the pool.  A txg that the
+ * pool does not know cannot be checked; the caller's own lineage check
+ * (#216) covers it.
  */
 int
 spa_parity_ioc_applied(spa_t *spa, uint64_t set_guid, uint64_t generation,
-    uint64_t txg)
+    uint64_t txg, const uint64_t *root)
 {
 	spa_parity_t *ps = spa->spa_parity;
 	spa_parity_info_t pi;
@@ -2713,6 +2721,21 @@ spa_parity_ioc_applied(spa_t *spa, uint64_t set_guid, uint64_t generation,
 		return (SET_ERROR(EINVAL));
 	if (txg > spa_last_synced_txg(spa))
 		return (SET_ERROR(EINVAL));
+	if (root != NULL && (root[0] | root[1] | root[2] | root[3]) != 0) {
+		spa_parity_lineage_t *pl = kmem_alloc(sizeof (*pl), KM_SLEEP);
+		int error = spa_parity_lineage(spa, txg, pl);
+		boolean_t other = (error == 0 && pl->pl_ub_known &&
+		    memcmp(pl->pl_ub_root_cksum, root,
+		    sizeof (pl->pl_ub_root_cksum)) != 0);
+
+		kmem_free(pl, sizeof (*pl));
+		if (other) {
+			zfs_dbgmsg("parity applied refused: spa=%s txg=%llu "
+			    "has another root", spa_name(spa),
+			    (u_longlong_t)txg);
+			return (SET_ERROR(ESTALE));
+		}
+	}
 
 	mutex_enter(&ps->ps_lock);
 	if (ps->ps_set_guid != 0 && ps->ps_set_guid != set_guid) {

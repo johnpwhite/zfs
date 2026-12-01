@@ -8617,7 +8617,7 @@ ztest_parity_apply(spa_t *spa, const ztest_parity_info_t *zi)
 		how = ztest_random(2);
 		if (zi->zpi_set_guid == 0) {
 			error = spa_parity_ioc_applied(spa, set_guid,
-			    zi->zpi_generation, 0);
+			    zi->zpi_generation, 0, NULL);
 			if (error != 0) {
 				ASSERT(error == ESTALE || error == ENOTSUP ||
 				    error == EROFS || error == EINTR ||
@@ -8658,14 +8658,14 @@ ztest_parity_apply(spa_t *spa, const ztest_parity_info_t *zi)
 		zs->zs_parity_stale++;
 	if (zi->zpi_set_guid != 0 && ztest_random(25) == 0) {
 		error = spa_parity_ioc_applied(spa, set_guid + 1,
-		    zi->zpi_generation, txg);
+		    zi->zpi_generation, txg, NULL);
 		ASSERT3S(error, ==, ZFS_ERR_PARITY_SET_MISMATCH);
 	}
 
 	how = ztest_random(3);
 	if (how == 0) {
 		error = spa_parity_ioc_applied(spa, set_guid,
-		    zi->zpi_generation, txg);
+		    zi->zpi_generation, txg, NULL);
 	} else if (how == 1) {
 		error = spa_lag_applied(lag, txg, 0);
 	} else {

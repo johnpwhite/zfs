@@ -2420,12 +2420,26 @@ int
 lzc_parity_applied_set(const char *pool, uint64_t set_guid,
     uint64_t generation, uint64_t txg)
 {
+	return (lzc_parity_applied_root(pool, set_guid, generation, txg,
+	    NULL));
+}
+
+/*
+ * #238: root is the root block checksum of txg as the caller saw it.  The
+ * pool refuses (ESTALE) an ack for a txg that it knows with another root.
+ */
+int
+lzc_parity_applied_root(const char *pool, uint64_t set_guid,
+    uint64_t generation, uint64_t txg, const uint64_t *root)
+{
 	nvlist_t *args = fnvlist_alloc();
 	int error;
 
 	fnvlist_add_uint64(args, ZPARITY_SET_GUID, set_guid);
 	fnvlist_add_uint64(args, ZPARITY_GENERATION, generation);
 	fnvlist_add_uint64(args, ZPARITY_TXG, txg);
+	if (root != NULL)
+		fnvlist_add_uint64_array(args, ZPARITY_TXG_CKSUM, root, 4);
 	error = lzc_parity_call(ZFS_IOC_PARITY_APPLIED, pool, args, NULL);
 	fnvlist_free(args);
 	return (error);

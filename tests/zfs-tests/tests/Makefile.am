@@ -2015,6 +2015,7 @@ nobase_dist_datadir_zfs_tests_tests_SCRIPTS += \
 	functional/pam/pam_recursive.ksh \
 	functional/pam/pam_short_password.ksh \
 	functional/pam/setup.ksh \
+	functional/parity_set/parity_applied_root_pos.ksh \
 	functional/parity_set/parity_arc_read_pos.ksh \
 	functional/parity_set/parity_baseline_pos.ksh \
 	functional/parity_set/parity_blocks_pos.ksh \
