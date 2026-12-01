@@ -196,6 +196,43 @@ spa_parity_lineage(spa_t *spa, uint64_t txg, spa_parity_lineage_t *out)
 	}
 	mutex_exit(&ps->ps_lock);
 
+	/*
+	 * #216: a txg that left the ring (more than PARITY_UB_RING txgs ago,
+	 * or before this import).  Each record holds the uberblock of the
+	 * last synced txg before it (pr_prev_ub), which persists with the
+	 * record.  Take the first record after txg: no txg between them
+	 * allocated or freed anything, so the MOS was not written and the
+	 * root block pointer is that of txg.  With no record after txg, no
+	 * later txg wrote the MOS: the newest synced root is that of txg.  So
+	 * a restored old image, whose txg numbers repeat with other content,
+	 * is still seen as another history.
+	 */
+	if (!out->pl_ub_known && txg != 0 && ps->ps_lag != NULL) {
+		spa_lag_rec_t *lr;
+
+		spa_lag_lock(ps->ps_lag);
+		lr = spa_lag_rec_after(ps->ps_lag, txg);
+		if (lr != NULL) {
+			const uberblock_t *ub =
+			    (const uberblock_t *)lr->lr_phys.pr_prev_ub;
+
+			if (ub->ub_txg >= txg && ub->ub_txg < lr->lr_txg) {
+				out->pl_ub_known = B_TRUE;
+				out->pl_ub_txg = ub->ub_txg;
+				out->pl_ub_timestamp = ub->ub_timestamp;
+				for (int w = 0; w < 4; w++)
+					out->pl_ub_root_cksum[w] =
+					    ub->ub_rootbp.blk_cksum.zc_word[w];
+			}
+		} else if (newest != NULL && out->pl_last_synced_txg >= txg) {
+			out->pl_ub_known = B_TRUE;
+			out->pl_ub_txg = out->pl_last_synced_txg;
+			memcpy(out->pl_ub_root_cksum, out->pl_last_root_cksum,
+			    sizeof (out->pl_ub_root_cksum));
+		}
+		spa_lag_unlock(ps->ps_lag);
+	}
+
 	spa_config_enter(spa, SCL_STATE, FTAG, RW_READER);
 	tvd = spa_parity_data_tvd(spa);
 	leaf = spa_parity_tvd_leaf(tvd);

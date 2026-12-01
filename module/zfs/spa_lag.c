@@ -457,6 +457,20 @@ spa_lag_rec_next(spa_lag_t *lag, spa_lag_rec_t *lr)
 	return (AVL_NEXT(&lag->sl_recs, lr));
 }
 
+/* The first record of a txg above txg, or NULL.  The caller holds the lock. */
+spa_lag_rec_t *
+spa_lag_rec_after(spa_lag_t *lag, uint64_t txg)
+{
+	spa_lag_rec_t search, *lr;
+	avl_index_t where;
+
+	search.lr_txg = txg;
+	lr = avl_find(&lag->sl_recs, &search, &where);
+	if (lr != NULL)
+		return (AVL_NEXT(&lag->sl_recs, lr));
+	return (avl_nearest(&lag->sl_recs, where, AVL_AFTER));
+}
+
 /*
  * Create the directory entry and the index if they do not exist yet; the
  * feature becomes active.  The first record does this, and so does the

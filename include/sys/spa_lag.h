@@ -195,6 +195,7 @@ spa_lag_rec_t *spa_lag_rec_find(spa_lag_t *, uint64_t txg);
 spa_lag_rec_t *spa_lag_rec_first(spa_lag_t *);
 spa_lag_rec_t *spa_lag_rec_last(spa_lag_t *);
 spa_lag_rec_t *spa_lag_rec_next(spa_lag_t *, spa_lag_rec_t *);
+spa_lag_rec_t *spa_lag_rec_after(spa_lag_t *, uint64_t txg);
 spa_lag_rec_t *spa_lag_rec_get(spa_lag_t *, dmu_tx_t *);
 uint64_t spa_lag_rec_append(spa_lag_t *, spa_lag_rec_t *, const uint64_t *,
     uint64_t nentries, dmu_tx_t *);
