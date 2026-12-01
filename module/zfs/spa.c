@@ -8760,17 +8760,9 @@ spa_vdev_attach(spa_t *spa, uint64_t guid, nvlist_t *nvroot, int replacing,
 	}
 
 	/*
-	 * On a parity set member an attach (a disk becomes a mirror, or
-	 * a mirror gets a side) is allowed: the data column stays the same.
-	 * It resilvers as usual; a resilvered side may hold stale bytes at
-	 * held frees, so the service that applies the records reads a mirror
-	 * column side by side and checks each block against its checksum.  A
-	 * replace stays a sequential rebuild (below).
-	 */
-
-	/*
-	 * On a parity set member every replace, and every hot spare
-	 * activation (it comes through here too), is a sequential rebuild.
+	 * On a parity set member every attach (a disk becomes a mirror, or a
+	 * mirror gets a side), every replace, and every hot spare activation
+	 * (it comes through here too), is a sequential rebuild (#221).
 	 * Parity works on raw bytes: the new disk must hold every range that
 	 * the space maps call allocated.  A healing resilver copies only the
 	 * live blocks.  It misses the held frees, and the blocks that wait
@@ -8782,13 +8774,14 @@ spa_vdev_attach(spa_t *spa, uint64_t guid, nvlist_t *nvroot, int replacing,
 	 * checked below), the attach fails: it never falls back to a
 	 * resilver.
 	 */
-	if (replacing && spa_parity_busy(spa)) {
+	if (spa_parity_busy(spa)) {
 		if (!spa_feature_is_enabled(spa, SPA_FEATURE_DEVICE_REBUILD))
 			return (spa_vdev_exit(spa, NULL, txg,
 			    ZFS_ERR_PARITY_ACTIVE));
 		rebuild = B_TRUE;
-		zfs_dbgmsg("parity: pool '%s': replace of vdev %llu is a "
-		    "sequential rebuild", spa_name(spa), (u_longlong_t)guid);
+		zfs_dbgmsg("parity: pool '%s': %s of vdev %llu is a "
+		    "sequential rebuild", spa_name(spa),
+		    replacing ? "replace" : "attach", (u_longlong_t)guid);
 	}
 
 	if (rebuild) {

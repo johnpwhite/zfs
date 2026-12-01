@@ -2032,6 +2032,7 @@ nobase_dist_datadir_zfs_tests_tests_SCRIPTS += \
 	functional/parity_set/ \
 	functional/parity_set/parity_cols_add_pos.ksh \
 	functional/parity_set/parity_cols_attach_pos.ksh \
+	functional/parity_set/parity_cols_attach_rebuild_pos.ksh \
 	functional/parity_set/parity_cols_degraded_pos.ksh \
 	functional/parity_set/parity_cols_eligible_pos.ksh \
 	functional/parity_set/parity_cols_info_pos.ksh \
