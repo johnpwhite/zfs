@@ -266,6 +266,8 @@ The kstat goes away when the pool is exported.
 0 off, 1 on, 2 draining, 3 dropping.
 .It Sy generation , set_guid
 The parity record generation and the set that the pool belongs to.
+The generation never repeats in the life of the pool: a new history (after a
+drop, a drain to off, or a rewind) starts above the last synced txg.
 .It Sy start_txg
 The txg in which recording started.
 .It Sy applied_txg , synced_txg

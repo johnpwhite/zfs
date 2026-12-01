@@ -3503,7 +3503,8 @@ spa_ld_parity_load(spa_t *spa)
 	} else {
 		state = PARITY_ON;
 		ps->ps_start_txg = spa_first_txg(spa);
-		ps->ps_generation = 1;
+		/* Never 1 again after a drain or a drop to off (#212). */
+		ps->ps_generation = spa_parity_generation_seed(spa);
 	}
 
 	/*

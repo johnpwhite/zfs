@@ -96,14 +96,29 @@ spa_parity_new_epoch(void)
  * A new history starts (a DROP, a rewind): a new epoch id, and the generation
  * counts it.  Syncing context or load only; the words reach the disk with the
  * next write of the state.
+ *
+ * The generation never repeats in the life of the pool (#212): it is at least
+ * one more than the last synced txg.  A drain or a drop to off removes the
+ * directory entry, so the old generation is lost; a new history that started
+ * again at 1 would look unchanged to a parity service that saw generation 1
+ * before.  The txg only grows, so a new history is always above any earlier
+ * generation that was seeded the same way.
  */
 void
 spa_parity_epoch_renew(spa_parity_t *ps)
 {
 	ps->ps_epoch = spa_parity_new_epoch();
-	ps->ps_generation++;
+	ps->ps_generation = MAX(ps->ps_generation + 1,
+	    spa_parity_generation_seed(ps->ps_spa));
 	spa_lag_dir_set(ps->ps_lag, SLD_EPOCH, ps->ps_epoch);
 	spa_lag_dir_set(ps->ps_lag, SLD_GENERATION, ps->ps_generation);
+}
+
+/* The lowest generation that a new history may use (see above). */
+uint64_t
+spa_parity_generation_seed(spa_t *spa)
+{
+	return (spa_last_synced_txg(spa) + 1);
 }
 
 /*

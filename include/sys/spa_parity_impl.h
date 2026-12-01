@@ -284,6 +284,7 @@ int	spa_parity_mos_objs(spa_t *, void (*)(uint64_t));
  */
 uint64_t spa_parity_new_epoch(void);
 void	spa_parity_epoch_renew(spa_parity_t *);
+uint64_t	spa_parity_generation_seed(spa_t *);
 void	spa_parity_lineage_note(spa_parity_t *, const uberblock_t *);
 
 /* Repair requests (spa_parity_repair.c). */

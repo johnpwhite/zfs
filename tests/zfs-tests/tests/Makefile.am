@@ -2042,6 +2042,7 @@ nobase_dist_datadir_zfs_tests_tests_SCRIPTS += \
 	functional/parity_set/parity_drop_pos.ksh \
 	functional/parity_set/parity_enable_pos.ksh \
 	functional/parity_set/parity_format_pos.ksh \
+	functional/parity_set/parity_generation_pos.ksh \
 	functional/parity_set/parity_grow_pos.ksh \
 	functional/parity_set/parity_grow_rewind_pos.ksh \
 	functional/parity_set/parity_history_gap_pos.ksh \
