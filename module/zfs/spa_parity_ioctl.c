@@ -2802,7 +2802,7 @@ spa_parity_reclaim_clear(spa_t *spa)
 {
 	mutex_enter(&spa->spa_parity_reclaim_lock);
 	if (spa->spa_parity_reclaim_ranges != NULL) {
-		kmem_free(spa->spa_parity_reclaim_ranges,
+		vmem_free(spa->spa_parity_reclaim_ranges,
 		    spa->spa_parity_reclaim_n * 3 * sizeof (uint64_t));
 		spa->spa_parity_reclaim_ranges = NULL;
 	}
@@ -2818,7 +2818,7 @@ static void
 parity_reclaim_clear_locked(spa_t *spa)
 {
 	if (spa->spa_parity_reclaim_ranges != NULL) {
-		kmem_free(spa->spa_parity_reclaim_ranges,
+		vmem_free(spa->spa_parity_reclaim_ranges,
 		    spa->spa_parity_reclaim_n * 3 * sizeof (uint64_t));
 		spa->spa_parity_reclaim_ranges = NULL;
 	}
@@ -3077,7 +3077,7 @@ spa_parity_ioc_reclaim(spa_t *spa, uint64_t txg, uint64_t pool_guid,
 			goto stage_out;
 		}
 		uint_t new_n = spa->spa_parity_reclaim_n + n;
-		uint64_t *new_ranges = kmem_alloc(new_n * 3 *
+		uint64_t *new_ranges = vmem_alloc(new_n * 3 *
 		    sizeof (uint64_t), KM_SLEEP);
 		if (spa->spa_parity_reclaim_n != 0)
 			memcpy(new_ranges, spa->spa_parity_reclaim_ranges,
@@ -3085,7 +3085,7 @@ spa_parity_ioc_reclaim(spa_t *spa, uint64_t txg, uint64_t pool_guid,
 		memcpy(&new_ranges[spa->spa_parity_reclaim_n * 3], ranges,
 		    nwords * sizeof (uint64_t));
 		if (spa->spa_parity_reclaim_ranges != NULL)
-			kmem_free(spa->spa_parity_reclaim_ranges,
+			vmem_free(spa->spa_parity_reclaim_ranges,
 			    spa->spa_parity_reclaim_n * 3 * sizeof (uint64_t));
 		spa->spa_parity_reclaim_ranges = new_ranges;
 		spa->spa_parity_reclaim_n = new_n;

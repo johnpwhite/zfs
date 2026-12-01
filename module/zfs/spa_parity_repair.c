@@ -252,7 +252,7 @@ spa_parity_repair_fini(spa_parity_t *ps)
 		;
 	while ((rq = avl_destroy_nodes(&pr->pr_by_id, &cookie)) != NULL) {
 		if (rq->rq_sync_data != NULL)
-			kmem_free(rq->rq_sync_data, rq->rq_sync_len);
+			vmem_free(rq->rq_sync_data, rq->rq_sync_len);
 		kmem_free(rq, sizeof (*rq));
 	}
 	avl_destroy(&pr->pr_by_id);
@@ -285,7 +285,7 @@ parity_req_remove(parity_repair_t *pr, parity_req_t *rq)
 	avl_remove(&pr->pr_by_dva, rq);
 	pr->pr_count--;
 	if (rq->rq_sync_data != NULL)
-		kmem_free(rq->rq_sync_data, rq->rq_sync_len);
+		vmem_free(rq->rq_sync_data, rq->rq_sync_len);
 	kmem_free(rq, sizeof (*rq));
 }
 
@@ -892,7 +892,7 @@ spa_parity_repair_wait(spa_t *spa, zio_t *zio, uint64_t request)
 		if (error != 0 || rq->rq_invalid) {
 			parity_req_idle(pr, rq);
 			if (rq->rq_sync_data != NULL) {
-				kmem_free(rq->rq_sync_data, rq->rq_sync_len);
+				vmem_free(rq->rq_sync_data, rq->rq_sync_len);
 				rq->rq_sync_data = NULL;
 				rq->rq_sync_len = 0;
 			}
@@ -913,7 +913,7 @@ spa_parity_repair_wait(spa_t *spa, zio_t *zio, uint64_t request)
 			rq->rq_sync_waiting = B_FALSE;
 			rq->rq_sync_answered = B_FALSE;
 			if (rq->rq_sync_data != NULL) {
-				kmem_free(rq->rq_sync_data, rq->rq_sync_len);
+				vmem_free(rq->rq_sync_data, rq->rq_sync_len);
 				rq->rq_sync_data = NULL;
 				rq->rq_sync_len = 0;
 			}
@@ -929,7 +929,7 @@ spa_parity_repair_wait(spa_t *spa, zio_t *zio, uint64_t request)
 			rq->rq_sync_waiting = B_FALSE;
 			rq->rq_sync_answered = B_FALSE;
 			if (rq->rq_sync_data != NULL) {
-				kmem_free(rq->rq_sync_data, rq->rq_sync_len);
+				vmem_free(rq->rq_sync_data, rq->rq_sync_len);
 				rq->rq_sync_data = NULL;
 				rq->rq_sync_len = 0;
 			}
@@ -1017,7 +1017,7 @@ spa_parity_repair_wait(spa_t *spa, zio_t *zio, uint64_t request)
 		rq->rq_sync_waiting = B_FALSE;
 		parity_req_idle(pr, rq);
 		if (!rq->rq_sync_repaired && rq->rq_sync_data != NULL) {
-			kmem_free(rq->rq_sync_data, rq->rq_sync_len);
+			vmem_free(rq->rq_sync_data, rq->rq_sync_len);
 			rq->rq_sync_data = NULL;
 			rq->rq_sync_len = 0;
 			rq->rq_sync_answered = B_FALSE;
@@ -1127,7 +1127,8 @@ spa_parity_repair_supply(spa_t *spa, uint64_t request, const uint8_t *data,
 		return (error);
 	}
 
-	copy = kmem_alloc(len, KM_SLEEP);
+	/* #219: a block can be over 1 MiB; kmem_alloc fails there on Linux. */
+	copy = vmem_alloc(len, KM_SLEEP);
 	memcpy(copy, data, len);
 	mutex_enter(&pr->pr_lock);
 	if (rq->rq_invalid || !rq->rq_sync_waiting) {
@@ -1136,7 +1137,7 @@ spa_parity_repair_supply(spa_t *spa, uint64_t request, const uint8_t *data,
 			parity_req_remove(pr, rq);
 		cv_broadcast(&pr->pr_cv);
 		mutex_exit(&pr->pr_lock);
-		kmem_free(copy, len);
+		vmem_free(copy, len);
 		return (SET_ERROR(ENOENT));
 	}
 	rq->rq_sync_data = copy;
