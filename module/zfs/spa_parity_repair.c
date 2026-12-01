@@ -90,6 +90,8 @@ typedef struct parity_repair {
 	uint_t		pr_window_events;
 	uint_t		pr_tasks;	/* event tasks, waiters and writes */
 	uint64_t	pr_inval_busy;	/* freed, a write may still run */
+	taskq_t		*pr_taskq;	/* #220: reads that wait for an answer */
+	boolean_t	pr_closing;	/* unload: waits end, no new waits */
 } parity_repair_t;
 
 typedef struct parity_post {
@@ -224,6 +226,9 @@ spa_parity_repair_init(spa_parity_t *ps)
 	avl_create(&pr->pr_by_dva, parity_req_dva_compare,
 	    sizeof (parity_req_t), offsetof(parity_req_t, rq_dva_node));
 	pr->pr_next_id = 1;
+	pr->pr_taskq = taskq_create("z_parity_wait",
+	    MAX(zfs_parity_repair_max_waiters, 1), maxclsyspri, 1, INT_MAX,
+	    TASKQ_DYNAMIC);
 	ps->ps_repair = pr;
 }
 
@@ -237,12 +242,19 @@ spa_parity_repair_fini(spa_parity_t *ps)
 
 	if (pr == NULL)
 		return;
-	ps->ps_repair = NULL;
 
+	/*
+	 * End every wait at once, and wait for the tasks.  A queued wait task
+	 * still finds ps_repair (#220), so it is cleared only after them.
+	 */
 	mutex_enter(&pr->pr_lock);
+	pr->pr_closing = B_TRUE;
+	cv_broadcast(&pr->pr_cv);
 	while (pr->pr_tasks != 0)
 		cv_wait(&pr->pr_cv, &pr->pr_lock);
 	mutex_exit(&pr->pr_lock);
+	taskq_destroy(pr->pr_taskq);
+	ps->ps_repair = NULL;
 
 	/*
 	 * Both trees hold each request: empty the DVA tree first (nothing is
@@ -788,6 +800,79 @@ parity_repair_leaves(vdev_t *vd, vdev_t **leaves, uint_t max)
 }
 
 /*
+ * #220: the wait for one answer, on the parity taskq of the pool.  When it
+ * ends, zio_done() runs again for the read (zio_execute()).
+ */
+static void
+parity_repair_wait_task(void *arg)
+{
+	zio_t *zio = arg;
+	spa_t *spa = zio->io_spa;
+	parity_repair_t *pr = spa->spa_parity->ps_repair;
+
+	if (spa_parity_repair_wait(spa, zio, zio->io_parity_req))
+		zio->io_error = 0;
+	zio->io_parity_req = 0;
+	zio->io_parity_resumed = B_TRUE;
+
+	mutex_enter(&pr->pr_lock);
+	pr->pr_tasks--;
+	cv_broadcast(&pr->pr_cv);
+	mutex_exit(&pr->pr_lock);
+
+	zio_execute(zio);
+}
+
+/*
+ * Called from zio_done() for a failed read that note() gave a request.  If
+ * the read may wait, hand it to the parity taskq and return B_TRUE: the
+ * caller steps back and returns, and the taskq runs zio_done() again.  Else
+ * end the request at once (as the wait does for a skipped read) and return
+ * B_FALSE: the read fails now.  The read-completion thread never waits.
+ */
+boolean_t
+spa_parity_repair_dispatch(spa_t *spa, zio_t *zio, uint64_t request)
+{
+	spa_parity_t *ps = spa->spa_parity;
+	parity_repair_t *pr;
+
+	if (ps == NULL || (pr = ps->ps_repair) == NULL)
+		return (B_FALSE);
+	if (parity_repair_wait_skip_reason(spa, zio) != NULL) {
+		/* Ends the request and logs the reason. */
+		(void) spa_parity_repair_wait(spa, zio, request);
+		return (B_FALSE);
+	}
+
+	parity_req_t search, *rq;
+
+	search.rq_id = request;
+	mutex_enter(&pr->pr_lock);
+	rq = avl_find(&pr->pr_by_id, &search, NULL);
+	if (rq == NULL || !rq->rq_sync_waiting) {
+		/* note() did not make this read wait (too many waiters). */
+		mutex_exit(&pr->pr_lock);
+		return (B_FALSE);
+	}
+	if (pr->pr_closing) {
+		mutex_exit(&pr->pr_lock);
+		(void) spa_parity_repair_wait(spa, zio, request);
+		return (B_FALSE);
+	}
+	pr->pr_tasks++;
+	mutex_exit(&pr->pr_lock);
+
+	ASSERT3U(zio->io_stage, ==, ZIO_STAGE_DONE);
+	zio->io_parity_req = request;
+	zio->io_parity_resumed = B_FALSE;
+	/* As zio_wait_for_children(): run this stage again later. */
+	zio->io_stage >>= 1;
+	taskq_dispatch_ent(pr->pr_taskq, parity_repair_wait_task, zio, 0,
+	    &zio->io_tqent);
+	return (B_TRUE);
+}
+
+/*
  * Wait for one answer without holding a pool or parity lock.  The reply is
  * checked again here before it enters the read pipeline.  Wait for the
  * physical self-heal write before the read returns.
@@ -841,10 +926,21 @@ spa_parity_repair_wait(spa_t *spa, zio_t *zio, uint64_t request)
 		uint64_t write_offset;
 		boolean_t write_succeeded = B_FALSE;
 
+		/*
+		 * Wait in slices of one second, so that the wait also ends
+		 * when the pool suspends, the pool unloads, or the service
+		 * closes its provider (#220): no answer can come then.
+		 */
 		while (!rq->rq_sync_answered && !rq->rq_invalid) {
-			if (cv_timedwait_hires(&pr->pr_cv, &pr->pr_lock,
-			    deadline, NANOSEC, CALLOUT_FLAG_ABSOLUTE) == -1)
+			hrtime_t now = gethrtime();
+
+			if (now >= deadline || pr->pr_closing ||
+			    spa_suspended(spa) ||
+			    !spa_parity_repair_provider_available(spa))
 				break;
+			(void) cv_timedwait_hires(&pr->pr_cv, &pr->pr_lock,
+			    MIN(deadline, now + NANOSEC), NANOSEC,
+			    CALLOUT_FLAG_ABSOLUTE);
 		}
 		if (rq->rq_sync_answered && rq->rq_sync_declined) {
 			/* The service cannot rebuild it: fail the read now. */

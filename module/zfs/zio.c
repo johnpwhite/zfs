@@ -6111,6 +6111,16 @@ zio_done(zio_t *zio)
 	}
 
 	/*
+	 * A parity repair wait ended on its own taskq (#220): the steps
+	 * before it already ran, and must not run again (a second
+	 * zio_inherit_child_errors() would undo a repair).
+	 */
+	if (zio->io_parity_resumed) {
+		zio->io_parity_resumed = B_FALSE;
+		goto parity_resumed;
+	}
+
+	/*
 	 * If the allocation throttle is enabled, then update the accounting.
 	 * We only track child I/Os that are part of an allocating async
 	 * write. We must do this since the allocation is performed
@@ -6178,17 +6188,21 @@ zio_done(zio_t *zio)
 	/*
 	 * A parity provider can replace failed on-disk bytes before the read
 	 * transforms are popped.  The read then uses the normal checksum,
-	 * decryption and decompression path.
+	 * decryption and decompression path.  The wait runs on the parity
+	 * taskq of the pool, not on this read-completion thread (#220): it
+	 * steps this stage back, and the taskq runs zio_done() again when the
+	 * wait ends.
 	 */
 	if (zio->io_error != 0 && zio->io_type == ZIO_TYPE_READ &&
 	    zio->io_bp != NULL && zio->io_spa->spa_parity != NULL) {
 		uint64_t request = spa_parity_repair_note(zio->io_spa, zio);
 
 		if (request != 0 &&
-		    spa_parity_repair_wait(zio->io_spa, zio, request))
-			zio->io_error = 0;
+		    spa_parity_repair_dispatch(zio->io_spa, zio, request))
+			return (NULL);
 	}
 
+parity_resumed:
 	zio_pop_transforms(zio);	/* note: may set zio->io_error */
 
 	/*

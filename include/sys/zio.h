@@ -577,6 +577,10 @@ struct zio {
 	/* Taskq dispatching state */
 	taskq_ent_t	io_tqent;
 
+	/* Parity set: a failed read that waits for a repair answer */
+	uint64_t	io_parity_req;
+	boolean_t	io_parity_resumed;
+
 	/* Completion batching state */
 	zio_batch_t	*io_batch;	/* batch this zio is a member of */
 	zio_batch_t	*io_child_batch; /* batch its vdev children join */

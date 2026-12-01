@@ -170,18 +170,21 @@ wait_for_repair(libzfs_handle_t *hdl, int event_fd, uint64_t pool_guid,
  * cannot be rebuilt, so the waiting read fails at once.  "repost": no read
  * waits; registering posts the pending request again (sync_wait false), and
  * the tool repairs it with REPAIR, as the daemon does.
+ * "hold" (#220): as "decline", but never answer; write the result and
+ * wait until the test kills the tool, which closes the provider.
  * The event stream is opened before the registration, so that the events
  * that the registration posts again are seen.
  */
 #define	PROVIDER_SUPPLY		0
 #define	PROVIDER_DECLINE	1
 #define	PROVIDER_REPOST		2
+#define	PROVIDER_HOLD		3
 
 static int
 provider(const char *pool, const char *source, const char *ready,
     const char *result, int how)
 {
-	boolean_t decline = (how == PROVIDER_DECLINE);
+	boolean_t decline = (how == PROVIDER_DECLINE || how == PROVIDER_HOLD);
 	boolean_t sync_wait, repaired;
 	libzfs_handle_t *hdl = NULL;
 	nvlist_t *event = NULL;
@@ -245,6 +248,13 @@ provider(const char *pool, const char *source, const char *ready,
 	    sync_wait != (how != PROVIDER_REPOST)) {
 		(void) fprintf(stderr, "repair event has a wrong sync_wait\n");
 		goto out;
+	}
+	if (how == PROVIDER_HOLD) {
+		/* Never answer: the test ends the wait (#220). */
+		if (write_result(result, offset, asize) != 0)
+			goto out;
+		for (;;)
+			(void) pause();
 	}
 	if (how == PROVIDER_DECLINE) {
 		error = lzc_parity_repair_decline(pool_guid, request);
@@ -366,6 +376,9 @@ main(int argc, char *argv[])
 	if (argc == 6 && strcmp(argv[1], "provider") == 0)
 		return (provider(argv[2], argv[3], argv[4], argv[5],
 		    PROVIDER_SUPPLY));
+	if (argc == 5 && strcmp(argv[1], "hold") == 0)
+		return (provider(argv[2], "-", argv[3], argv[4],
+		    PROVIDER_HOLD));
 	if (argc == 5 && strcmp(argv[1], "decline") == 0)
 		return (provider(argv[2], "-", argv[3], argv[4],
 		    PROVIDER_DECLINE));
@@ -380,9 +393,10 @@ main(int argc, char *argv[])
 	}
 	(void) fprintf(stderr, "usage: %s provider pool source ready result\n"
 	    "       %s decline pool ready result\n"
+	    "       %s hold pool ready result\n"
 	    "       %s repost pool source ready result\n"
 	    "       %s late pool source ready go started\n"
 	    "       %s corrupt vdev dva_offset\n", argv[0], argv[0], argv[0],
-	    argv[0], argv[0]);
+	    argv[0], argv[0], argv[0]);
 	return (2);
 }

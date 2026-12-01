@@ -201,6 +201,7 @@ extern int spa_parity_lineage(spa_t *, uint64_t txg, spa_parity_lineage_t *);
  */
 extern uint64_t spa_parity_repair_note(spa_t *, struct zio *);
 extern boolean_t spa_parity_repair_wait(spa_t *, struct zio *, uint64_t);
+extern boolean_t spa_parity_repair_dispatch(spa_t *, struct zio *, uint64_t);
 
 /*
  * The REPAIR ioctl: request = the id of the zevent, buf = the rebuilt bytes

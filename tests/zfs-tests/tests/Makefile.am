@@ -2074,6 +2074,7 @@ nobase_dist_datadir_zfs_tests_tests_SCRIPTS += \
 	functional/parity_set/parity_repair_pos.ksh \
 	functional/parity_set/parity_repair_skip_sync_pos.ksh \
 	functional/parity_set/parity_repair_wait_large_pos.ksh \
+	functional/parity_set/parity_repair_wait_taskq_pos.ksh \
 	functional/parity_set/parity_repair_wait_pos.ksh \
 	functional/parity_set/parity_replace_map_race_pos.ksh \
 	functional/parity_set/parity_replace_pos.ksh \
