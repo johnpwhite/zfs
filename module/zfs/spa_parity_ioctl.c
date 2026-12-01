@@ -1542,6 +1542,15 @@ spa_parity_ioc_map(spa_t *spa, uint64_t vdev, uint64_t txg,
 	last = spa_last_synced_txg(spa);
 	if (txg + 1 < parity_history_txg(&pi) || txg > last)
 		return (SET_ERROR(EINVAL));
+	/*
+	 * #215: after the stop txg of a drain or a drop, a new block gets no
+	 * ALLOC record, so step 3 below cannot take it out, and MAP would show
+	 * it as allocated at txg although parity holds zero there.  Refuse;
+	 * BLOCKS (the walk of the tree at txg) stays exact.
+	 */
+	if ((pi.pi_state == PARITY_DRAINING ||
+	    pi.pi_state == PARITY_DROPPING) && last > pi.pi_stop_txg)
+		return (SET_ERROR(EBUSY));
 
 	/*
 	 * Look up the top vdev under the lock that protects its metaslab array.

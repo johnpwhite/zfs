@@ -2054,6 +2054,7 @@ nobase_dist_datadir_zfs_tests_tests_SCRIPTS += \
 	functional/parity_set/parity_kstat_pos.ksh \
 	functional/parity_set/parity_label_lag_pos.ksh \
 	functional/parity_set/parity_leaked_space_pos.ksh \
+	functional/parity_set/parity_map_drain_neg.ksh \
 	functional/parity_set/parity_map_zil_error_neg.ksh \
 	functional/parity_set/parity_onstall_continue_pos.ksh \
 	functional/parity_set/parity_onstall_wait_pos.ksh \
