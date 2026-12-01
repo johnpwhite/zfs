@@ -11824,6 +11824,14 @@ spa_sync(spa_t *spa, uint64_t txg)
 	/* A lagging consumer takes its per-txg state (and checks it). */
 	spa_lag_txg_synced(spa, txg);
 
+	/*
+	 * A repair write that a free of this txg voided must end before
+	 * metaslab_sync_done() runs: with the free delay off (free space at
+	 * or below slop, a removing vdev, a RAID-Z expansion) the freed
+	 * range is allocatable from there on (#236).
+	 */
+	spa_parity_repair_barrier(spa);
+
 	while ((vd = txg_list_remove(&spa->spa_vdev_txg_list, TXG_CLEAN(txg)))
 	    != NULL)
 		vdev_sync_done(vd, txg);

@@ -291,6 +291,8 @@ void	spa_parity_lineage_note(spa_parity_t *, const uberblock_t *);
 void	spa_parity_repair_init(spa_parity_t *);
 void	spa_parity_repair_fini(spa_parity_t *);
 void	spa_parity_repair_invalidate(spa_parity_t *, const blkptr_t *);
+void	spa_parity_repair_invalidate_range(spa_parity_t *, uint64_t, uint64_t,
+    uint64_t);
 void	spa_parity_repair_barrier(spa_t *);
 
 extern uint_t zfs_parity_import_override;

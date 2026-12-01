@@ -28,6 +28,7 @@
 #include <sys/vdev_draid.h>
 #include <sys/zio.h>
 #include <sys/spa_impl.h>
+#include <sys/spa_parity_impl.h>
 #include <sys/spa_lag.h>
 #include <sys/zfeature.h>
 #include <sys/vdev_indirect_mapping.h>
@@ -4679,6 +4680,15 @@ metaslab_sync_done(metaslab_t *msp, uint64_t txg)
 	if (free_space <= spa_get_slop_space(spa) || vd->vdev_removing ||
 	    vd->vdev_rz_expanding) {
 		defer_allowed = B_FALSE;
+	}
+	/* Test only (#236): show that a txg ran with the free delay off. */
+	if (!defer_allowed && (zfs_parity_test_inject & 128) &&
+	    !zfs_range_tree_is_empty(msp->ms_freed)) {
+		zfs_dbgmsg("metaslab free delay off: spa=%s vdev=%llu "
+		    "ms=%llu txg=%llu freed=%llu", spa_name(spa),
+		    (u_longlong_t)vd->vdev_id, (u_longlong_t)msp->ms_id,
+		    (u_longlong_t)txg,
+		    (u_longlong_t)zfs_range_tree_space(msp->ms_freed));
 	}
 
 	defer_delta = 0;

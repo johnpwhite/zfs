@@ -55,6 +55,14 @@ uint64_t zfs_parity_test_auto_apply = 0;
  *     properties loaded and before the records did.
  * 32: fail each read of a record during its release with EIO, so a drop
  *     must end without the entries.
+ * 64: hold each repair write 3 s before its last check (spa_parity_repair.c):
+ *     a free in that time voids it, and it does not write.
+ * 128: log each txg in which metaslab_sync_done() frees a metaslab's space
+ *     with the free delay off (#236), so a near-slop test can prove it.
+ * 256: do not void the repair requests of a block when its free is held, so
+ *     that a request stands as if a read made it after the hold (#218).
+ * 512: hold each repair write 10 s after its last check, so that a free voids
+ *     it too late and only the repair barrier keeps the space (#236).
  */
 uint_t zfs_parity_test_inject = 0;
 /* Test only: do not release records while this is set. */
@@ -1209,7 +1217,8 @@ parity_hold_free(void *arg, const blkptr_t *bp, uint64_t txg)
 	 * This only marks or removes requests: the caller may be the syncing
 	 * thread or a zio free taskq, and neither may wait for repair I/O.
 	 */
-	spa_parity_repair_invalidate(ps, bp);
+	if (!(zfs_parity_test_inject & 256))
+		spa_parity_repair_invalidate(ps, bp);
 
 	if (txg > spa_freeze_txg(spa) || !parity_rec_window(ps, txg))
 		return (0);
@@ -1477,6 +1486,17 @@ parity_release_bp(spa_parity_t *ps, const blkptr_t *bp, dmu_tx_t *tx,
 		}
 	}
 
+	/*
+	 * #218: the space can be allocated again after this release, so no
+	 * pending repair request may answer into it later.
+	 */
+	for (int d = 0; d < BP_GET_NDVAS(bp); d++) {
+		const dva_t *dva = &bp->blk_dva[d];
+
+		spa_parity_repair_invalidate_range(ps, DVA_GET_VDEV(dva),
+		    DVA_GET_OFFSET(dva), parity_dva_size(spa, dva));
+	}
+
 	if (!skip)
 		spa_lag_free_held(spa, bp, tx);
 
@@ -1727,7 +1747,6 @@ spa_parity_txg_done(spa_t *spa)
 {
 	spa_parity_t *ps = spa->spa_parity;
 
-	spa_parity_repair_barrier(spa);
 	if (ps == NULL || ps->ps_event_pending == 0)
 		return;
 	if (spa_parity_event_records(spa, ps->ps_event_pending))
@@ -2615,6 +2634,7 @@ static const kstat_named_t parity_kstat_template[] = {
 	{ "read_bytes",		KSTAT_DATA_UINT64 },
 	{ "arc_hits",		KSTAT_DATA_UINT64 },
 	{ "arc_bytes",		KSTAT_DATA_UINT64 },
+	{ "repair_pending",	KSTAT_DATA_UINT64 },
 };
 
 static int
@@ -2669,6 +2689,7 @@ parity_kstat_update(kstat_t *ksp, int rw)
 		atomic_load_64(&ps->ps_stat_read_bytes),
 		atomic_load_64(&ps->ps_stat_arc_hits),
 		atomic_load_64(&ps->ps_stat_arc_bytes),
+		spa_parity_repair_npending(spa),
 	};
 
 	VERIFY3U(sizeof (values) / sizeof (values[0]), ==,

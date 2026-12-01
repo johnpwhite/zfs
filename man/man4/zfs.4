@@ -2426,8 +2426,18 @@ The bit clears itself.
 Fail each read of a record while it is released, so that a drop ends
 without the entries and counts their held space as leaked.
 .It Sy 64
-Hold each repair write for 3 seconds after its last check, so that a test can
-free the block while the write waits.
+Hold each repair write for 3 seconds before its last check, so that a test can
+free the block while the write waits; the write is then cancelled.
+.It Sy 128
+Log each transaction group in which a metaslab frees space with the free
+delay off (free space at or below the slop space, a removing vdev or a
+RAID-Z expansion), so that a test can prove the delay was off.
+.It Sy 256
+Do not void the repair requests of a block when its free is held, so that a
+request stands as if a read made it after the hold.
+.It Sy 512
+Hold each repair write for 10 seconds after its last check, so that a free
+voids it too late and only the repair barrier keeps the freed space.
 .El
 .
 .It Sy zfs_parity_throttle_event_ms Ns = Ns Sy 1000 Ns ms Pq uint

@@ -84,7 +84,7 @@ typedef struct parity_repair {
 	kcondvar_t	pr_cv;		/* rq_busy cleared, pr_tasks changed */
 	avl_tree_t	pr_by_id;	/* request id: the oldest is first */
 	avl_tree_t	pr_by_dva;	/* (vdev, offset) */
-	uint64_t	pr_count;	/* read without the lock by the free */
+	uint64_t	pr_count;	/* under pr_lock; read without it by the stats */
 	uint64_t	pr_next_id;
 	hrtime_t	pr_window;	/* start of the event rate window */
 	uint_t		pr_window_events;
@@ -1086,6 +1086,13 @@ spa_parity_repair_wait(spa_t *spa, zio_t *zio, uint64_t request)
 						break;
 					}
 					mutex_exit(&pr->pr_lock);
+					/*
+					 * Test (bit 512, #236): the write passed its
+					 * last check; a free now voids it too late,
+					 * and only the barrier keeps the space.
+					 */
+					if (zfs_parity_test_inject & 512)
+						delay(SEC_TO_TICK(10));
 
 					zio_t *write_zio = zio_write_phys(NULL,
 					    leaf, write_offset, len, write_abd,
@@ -1254,44 +1261,90 @@ spa_parity_repair_supply(spa_t *spa, uint64_t request, const uint8_t *data,
  * removes the request when it ends.
  * The mark alone does not stop a write that passed its last test:
  * spa_parity_repair_barrier() makes the txg sync wait for
- * such a write, so the freed space is not handed out again before it ends.
+ * such a write before metaslab_sync_done(), so the freed space is not handed
+ * out again before it ends, even when the free delay is off (#236).
  */
+/* Void one request (pr_lock held). */
+static void
+parity_req_invalidate_locked(parity_repair_t *pr, parity_req_t *rq)
+{
+	if (rq->rq_busy || rq->rq_sync_waiting) {
+		rq->rq_invalid = B_TRUE;
+		/*
+		 * A write may already be in flight: the sync waits
+		 * for it before this space can be allocated again.
+		 */
+		if (rq->rq_busy && !rq->rq_inval_busy) {
+			rq->rq_inval_busy = B_TRUE;
+			pr->pr_inval_busy++;
+		}
+		cv_broadcast(&pr->pr_cv);
+	} else {
+		parity_req_remove(pr, rq);
+	}
+}
+
 void
 spa_parity_repair_invalidate(spa_parity_t *ps, const blkptr_t *bp)
 {
 	parity_repair_t *pr = ps->ps_repair;
 
-	if (pr == NULL || atomic_load_64(&pr->pr_count) == 0)
-		return;
-	if (BP_IS_HOLE(bp) || BP_IS_EMBEDDED(bp))
+	if (pr == NULL || BP_IS_HOLE(bp) || BP_IS_EMBEDDED(bp))
 		return;
 
+	/*
+	 * #218 (review F-2): take the lock before looking at pr_count, so a
+	 * request that note() adds at this moment is not missed.
+	 */
 	mutex_enter(&pr->pr_lock);
+	if (pr->pr_count == 0) {
+		mutex_exit(&pr->pr_lock);
+		return;
+	}
 	for (int d = 0; d < BP_GET_NDVAS(bp); d++) {
-		uint64_t vdev = DVA_GET_VDEV(&bp->blk_dva[d]);
-		uint64_t offset = DVA_GET_OFFSET(&bp->blk_dva[d]);
-		parity_req_t *rq;
+		parity_req_t *rq = parity_req_find_dva(pr,
+		    DVA_GET_VDEV(&bp->blk_dva[d]),
+		    DVA_GET_OFFSET(&bp->blk_dva[d]));
 
-		rq = parity_req_find_dva(pr, vdev, offset);
-		if (rq == NULL)
-			continue;
-		if (rq->rq_busy || rq->rq_sync_waiting) {
-			rq->rq_invalid = B_TRUE;
-			/*
-			 * A write may already be in flight: the sync waits
-			 * for it before this space can be allocated again.
-			 */
-			if (rq->rq_busy && !rq->rq_inval_busy) {
-				rq->rq_inval_busy = B_TRUE;
-				pr->pr_inval_busy++;
-			}
-			cv_broadcast(&pr->pr_cv);
-		} else {
-			parity_req_remove(pr, rq);
-		}
+		if (rq != NULL)
+			parity_req_invalidate_locked(pr, rq);
 	}
 	mutex_exit(&pr->pr_lock);
 }
+
+/*
+ * #218: void every request whose DVA starts in [offset, offset + size) of
+ * vdev.  Used when held or leaked space is handed back for allocation, so a
+ * late answer can never write old bytes over a block that reuses the space.
+ */
+void
+spa_parity_repair_invalidate_range(spa_parity_t *ps, uint64_t vdev,
+    uint64_t offset, uint64_t size)
+{
+	parity_repair_t *pr = ps->ps_repair;
+	parity_req_t search, *rq, *next;
+	avl_index_t where;
+
+	if (pr == NULL || size == 0)
+		return;
+	mutex_enter(&pr->pr_lock);
+	if (pr->pr_count == 0) {
+		mutex_exit(&pr->pr_lock);
+		return;
+	}
+	search.rq_vdev = vdev;
+	search.rq_offset = offset;
+	rq = avl_find(&pr->pr_by_dva, &search, &where);
+	if (rq == NULL)
+		rq = avl_nearest(&pr->pr_by_dva, where, AVL_AFTER);
+	for (; rq != NULL && rq->rq_vdev == vdev &&
+	    rq->rq_offset - offset < size; rq = next) {
+		next = AVL_NEXT(&pr->pr_by_dva, rq);
+		parity_req_invalidate_locked(pr, rq);
+	}
+	mutex_exit(&pr->pr_lock);
+}
+
 
 /* Test hook used by parity_repair_free_race_pos. */
 static void
@@ -1437,6 +1490,13 @@ parity_repair_locked(spa_t *spa, parity_repair_t *pr, uint64_t request,
 				break;
 			}
 			mutex_exit(&pr->pr_lock);
+			/*
+			 * Test (bit 512, #236): the write passed its last
+			 * check; a free now voids it too late, and only the
+			 * barrier keeps the space.
+			 */
+			if (zfs_parity_test_inject & 512)
+				delay(SEC_TO_TICK(10));
 
 			/* A self-heal write is not a device error. */
 			zio_t *zio = zio_write_phys(NULL, leaf, offset, len,

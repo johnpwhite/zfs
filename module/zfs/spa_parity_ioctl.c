@@ -2957,6 +2957,11 @@ parity_reclaim_sync(void *arg, dmu_tx_t *tx)
 
 	if (!prc->prc_reset) {
 		for (uint_t i = 0; i < prc->prc_n; i++) {
+			/* #218: no late repair answer may write here. */
+			if (spa->spa_parity != NULL)
+				spa_parity_repair_invalidate_range(
+				    spa->spa_parity, prc->prc_r[i * 3],
+				    prc->prc_r[i * 3 + 1], prc->prc_r[i * 3 + 2]);
 			metaslab_free_range(spa, prc->prc_r[i * 3],
 			    prc->prc_r[i * 3 + 1], prc->prc_r[i * 3 + 2]);
 		}

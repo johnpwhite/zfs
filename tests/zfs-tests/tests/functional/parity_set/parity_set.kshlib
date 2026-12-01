@@ -234,6 +234,20 @@ function parity_free_at_least # bytes [pool]
 #
 # Run a command each second until it succeeds or the time is up.
 #
+#
+# Write one 4 KiB block and sync, so that the txg is not a no-op: the sync
+# pass releases applied records only in a txg that does work (an idle pool
+# stays idle), and test auto-apply does not force it as APPLIED does.
+#
+function parity_kick # [pool]
+{
+	typeset pool=${1:-$TESTPOOL}
+
+	file_write -o create -f /$pool/parity_kick -b 4096 -c 1 -d R \
+	    >/dev/null
+	sync_pool $pool
+}
+
 function parity_wait # timeout command...
 {
 	typeset timeout=$1
