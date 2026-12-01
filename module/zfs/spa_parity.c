@@ -114,6 +114,42 @@ spa_parity_busy(spa_t *spa)
 }
 
 /*
+ * I-PV (#237): every record of a txg below txg is released, so no held range
+ * born before txg is still in parity (or the pool is not a set member).  A
+ * leaf that missed those txgs may then lose its DTL: the bytes a healing
+ * scan does not copy (held frees) no longer count.
+ */
+/*
+ * #237: a leaf kept its DTL up to txg after a scan (vdev_dtl_should_excise()).
+ * spa_parity_txg_done() asks for a resilver once that txg is settled.
+ */
+void
+spa_parity_note_dtl_kept(spa_t *spa, uint64_t txg)
+{
+	spa_parity_t *ps = spa->spa_parity;
+
+	if (ps == NULL)
+		return;
+	mutex_enter(&ps->ps_lock);
+	ps->ps_dtl_kept_max = MAX(ps->ps_dtl_kept_max, txg);
+	mutex_exit(&ps->ps_lock);
+}
+
+boolean_t
+spa_parity_settled(spa_t *spa, uint64_t txg)
+{
+	spa_parity_t *ps = spa->spa_parity;
+	uint64_t first;
+
+	if (!spa_parity_busy(spa))
+		return (B_TRUE);
+	mutex_enter(&ps->ps_lock);
+	first = spa_lag_first_txg(ps->ps_lag, ps->ps_applied_txg + 1);
+	mutex_exit(&ps->ps_lock);
+	return (first >= txg);
+}
+
+/*
  * Growth of a member while it holds records.  The set must know the new
  * size first: parity covers each member up to a size, so the set grants
  * growth with the pool property parity_grow_max (bytes of top-level vdev
@@ -1747,7 +1783,21 @@ spa_parity_txg_done(spa_t *spa)
 {
 	spa_parity_t *ps = spa->spa_parity;
 
-	if (ps == NULL || ps->ps_event_pending == 0)
+	if (ps == NULL)
+		return;
+	/*
+	 * #237: a leaf kept its DTL after a scan because records below its
+	 * end were not released.  Once they are, one more resilver may
+	 * excise it (vdev_resilver_needed() skipped the leaf until now).
+	 */
+	if (ps->ps_dtl_kept_max != 0 &&
+	    spa_parity_settled(spa, ps->ps_dtl_kept_max)) {
+		mutex_enter(&ps->ps_lock);
+		ps->ps_dtl_kept_max = 0;
+		mutex_exit(&ps->ps_lock);
+		spa_async_request(spa, SPA_ASYNC_RESILVER);
+	}
+	if (ps->ps_event_pending == 0)
 		return;
 	if (spa_parity_event_records(spa, ps->ps_event_pending))
 		ps->ps_event_pending = 0;

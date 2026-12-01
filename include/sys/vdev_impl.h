@@ -414,6 +414,8 @@ struct vdev {
 	boolean_t	vdev_copy_uberblocks;  /* post expand copy uberblocks */
 	boolean_t	vdev_tail_labels_foreign; /* labels 2-3 are not ours */
 	boolean_t	vdev_resilver_deferred;  /* resilver deferred */
+	/* #237: scanned, DTL kept until parity settles (vdev_dtl_lock) */
+	boolean_t	vdev_dtl_parity_kept;
 	boolean_t	vdev_kobj_flag; /* kobj event record */
 	boolean_t	vdev_attaching; /* vdev attach ashift handling */
 	boolean_t	vdev_is_blkdev; /* vdev is backed by block device */

@@ -1,0 +1,257 @@
+# SPDX-License-Identifier: CDDL-1.0
+
+#
+# This file and its contents are supplied under the terms of the
+# Common Development and Distribution License ("CDDL"), version 1.0.
+# You may only use this file in accordance with the terms of version
+# 1.0 of the CDDL.
+#
+# A full copy of the text of the CDDL should have accompanied this
+# source.  A copy of the CDDL is also available via the Internet at
+# https://opensource.org/license/CDDL-1.0.
+#
+
+#
+# Copyright (c) 2026, John White.
+#
+
+#
+# Helpers for the "held bytes are valid on every leaf" check (IPV).
+#
+# A pool can keep the bytes of a range that was freed (a "held" range) so
+# that they stay unchanged for a while.  After an offline and online, an
+# attach or a replace of a leaf, every leaf that can serve such a range must
+# hold the same bytes there.  A leaf that holds other bytes is stale, and its
+# dirty time log (DTL) must still cover the range.
+#
+# This file is the same text in every fork that uses the check.  It has no
+# name of a feature of one fork.  The caller makes the ranges file (see
+# ipv_compare) and sources this file after libtest.shlib, which provides
+# log_fail, log_note, sync_pool and xxh128digest.
+#
+#   ipv_compare <pool> <tvd-id> <ranges-file>
+#   ipv_dtl_covers <pool> <leaf-path> <txg>
+#
+# A leaf of the top-level vdev can serve a range when its state is ONLINE and
+# no DTL_MISSING or DTL_PARTIAL entry of the leaf covers the birth txg of the
+# range.  ipv_compare reads the bytes of the range raw from every leaf of
+# the top-level vdev, and fails when two leaves that can serve the range hold
+# different bytes, or when no leaf can serve it.  It also sets IPV_STALE to
+# the lines "leaf offset length birth_txg" of the leaves that cannot serve a
+# range and hold bytes unlike the serving leaves, so that a caller can check
+# that the test really made a stale leaf.
+#
+# The pool is read from disk by zdb, so each function first syncs the pool.
+# Pass a pool that is imported.
+#
+
+# Bytes of the label area and boot block in front of the first metaslab.
+typeset -i IPV_LABEL_BYTES=4194304
+
+# Set by ipv_compare: "leaf offset length birth_txg" for each stale range.
+typeset IPV_STALE=""
+
+#
+# Print the path of each leaf of a top-level vdev, one for each line.
+#
+# $1 pool
+# $2 id of the top-level vdev
+#
+function ipv_leaf_paths # pool tvd-id
+{
+	zdb -C $1 | awk -v want=$2 -v q="'" '
+	    /^            children\[[0-9]+\]:/ {
+	        match($0, /[0-9]+/)
+	        tv = substr($0, RSTART, RLENGTH) + 0
+	        in_tvd = 1
+	        next
+	    }
+	    in_tvd && !/^                / && !/^$/ { in_tvd = 0 }
+	    in_tvd && tv == want && $1 == "path:" {
+	        p = $2
+	        gsub(q, "", p)
+	        print p
+	    }'
+}
+
+#
+# Print "path|state" for each leaf of a top-level vdev.  The state is the
+# state column of "zpool status -P".  A leaf that zpool status does not
+# list has the state UNKNOWN.
+#
+# $1 pool
+# $2 id of the top-level vdev
+#
+function ipv_leaves # pool tvd-id
+{
+	typeset status path state
+
+	status=$(zpool status -P $1)
+	for path in $(ipv_leaf_paths $1 $2); do
+		state=$(echo "$status" | awk -v p=$path '
+		    $1 == p { print $2; exit }')
+		echo "$path|${state:-UNKNOWN}"
+	done
+}
+
+#
+# Print the DTL of each leaf as "path type start end", with the range
+# [start, end) of txgs, from "zdb -ddd".  The type is missing, partial,
+# scrub or outage.
+#
+# $1 pool
+#
+function ipv_dtl_dump # pool
+{
+	zdb -ddd $1 2>/dev/null | awk '
+	    /^Dirty time logs:/ { on = 1; next }
+	    !on { next }
+	    /^[^ \t]/ { on = 0; next }
+	    /\[DTL-(required|expendable)\]$/ {
+	        cur = $0
+	        sub(/^[ \t]+/, "", cur)
+	        sub(/ \[DTL-[a-z]+\]$/, "", cur)
+	        next
+	    }
+	    ($1 == "missing" || $1 == "partial" || $1 == "scrub" ||
+	    $1 == "outage") && $2 ~ /^\[[0-9]+,[0-9]+\)$/ {
+	        r = $2
+	        gsub(/[\[\)]/, "", r)
+	        split(r, a, ",")
+	        print cur, $1, a[1], a[2]
+	    }'
+}
+
+#
+# Succeed when the DTL text (output of ipv_dtl_dump) holds a missing or
+# partial range of a leaf that covers a txg.
+#
+# $1 DTL text
+# $2 path of the leaf
+# $3 txg
+#
+function ipv_dtl_text_covers # dtl leaf txg
+{
+	echo "$1" | awk -v leaf="$2" -v txg=$3 '
+	    $1 == leaf && ($2 == "missing" || $2 == "partial") &&
+	    txg + 0 >= $3 + 0 && txg + 0 < $4 + 0 { found = 1 }
+	    END { exit (found ? 0 : 1) }'
+}
+
+#
+# Succeed (return 0) when the DTL_MISSING or DTL_PARTIAL log of a leaf covers
+# a txg.  Return 1 when it does not.
+#
+# $1 pool
+# $2 path of the leaf, as in "zpool status -P"
+# $3 txg
+#
+function ipv_dtl_covers # pool leaf txg
+{
+	typeset dtl
+
+	sync_pool $1
+	dtl=$(ipv_dtl_dump $1)
+	ipv_dtl_text_covers "$dtl" "$2" $3
+}
+
+#
+# Print the xxh128 digest of a range of a leaf.  The range is in bytes of
+# the vdev: the label area is added here.
+#
+# $1 path of the leaf
+# $2 offset
+# $3 length
+#
+function ipv_range_digest # leaf offset length
+{
+	typeset -i off=$(( $2 + IPV_LABEL_BYTES )) len=$3
+	typeset -i bs=512
+
+	(( off % 4096 == 0 && len % 4096 == 0 )) && bs=4096
+	dd if=$1 bs=$bs skip=$(( off / bs )) count=$(( len / bs )) \
+	    2>/dev/null | xxh128digest
+}
+
+#
+# Compare the bytes of every range on every leaf that can serve it.
+#
+# $1 pool, imported
+# $2 id of the top-level vdev, for example 0 for mirror-0
+# $3 ranges file: one range on each line, "offset length birth_txg".  The
+#    offset is a vdev offset, as in a DVA, without the label area, and the
+#    offset and the length are in bytes.  A line that starts with # is
+#    ignored.
+#
+function ipv_compare # pool tvd-id ranges-file
+{
+	typeset pool=$1 tvd=$2 ranges=$3
+	typeset leaves tok leaf state dtl off len birth digest
+	typeset ref refleaf bad=0 count=0 nserve
+	typeset -A digests
+
+	[[ -s $ranges ]] || log_fail "ipv_compare: no ranges in $ranges"
+	sync_pool $pool
+	leaves=$(ipv_leaves $pool $tvd)
+	[[ -n $leaves ]] || log_fail "ipv_compare: no leaf in vdev $tvd" \
+	    "of $pool"
+	dtl=$(ipv_dtl_dump $pool)
+	IPV_STALE=""
+
+	while read -r off len birth; do
+		[[ -z $off || $off == \#* ]] && continue
+		(( count++ ))
+		ref=""
+		refleaf=""
+		nserve=0
+		for tok in $leaves; do
+			# The | must be escaped: in ksh93 a bare | in a
+			# pattern is an alternation, and the leaf is then empty.
+			leaf=${tok%%\|*}
+			state=${tok#*\|}
+			[[ -n $leaf && -e $leaf && -n $state ]] || \
+			    log_fail "ipv_compare: bad leaf token '$tok'"
+			digest=$(ipv_range_digest $leaf $off $len)
+			[[ -n $digest ]] || log_fail "ipv_compare: cannot" \
+			    "read $leaf at $off length $len"
+			digests[$leaf]=$digest
+			[[ $state == ONLINE ]] || continue
+			ipv_dtl_text_covers "$dtl" $leaf $birth && continue
+			(( nserve++ ))
+			if [[ -z $ref ]]; then
+				ref=$digest
+				refleaf=$leaf
+			elif [[ $digest != $ref ]]; then
+				log_note "MISMATCH range $off length $len" \
+				    "birth $birth: $leaf has $digest," \
+				    "$refleaf has $ref"
+				(( bad++ ))
+			fi
+		done
+		if (( nserve == 0 )); then
+			log_note "NO LEAF can serve range $off length $len" \
+			    "birth $birth"
+			(( bad++ ))
+			continue
+		fi
+		for tok in $leaves; do
+			leaf=${tok%%\|*}
+			[[ ${digests[$leaf]} == $ref ]] && continue
+			state=${tok#*\|}
+			# A leaf that is not ONLINE, or whose DTL covers the
+			# range, is not served: its bytes may differ.
+			if [[ $state != ONLINE ]] ||
+			    ipv_dtl_text_covers "$dtl" $leaf $birth; then
+				IPV_STALE="$IPV_STALE$leaf $off $len $birth
+"
+			fi
+		done
+	done < $ranges
+
+	(( count > 0 )) || log_fail "ipv_compare: no range in $ranges"
+	(( bad == 0 )) || log_fail "ipv_compare: $bad range(s) of $count" \
+	    "differ between serving leaves of vdev $tvd of $pool, or have" \
+	    "none"
+	log_note "ipv_compare: $count range(s) equal on every serving leaf"
+	return 0
+}

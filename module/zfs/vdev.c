@@ -3250,6 +3250,9 @@ vdev_dtl_dirty(vdev_t *vd, vdev_dtl_type_t t, uint64_t txg, uint64_t size)
 		/* Clear whatever is there already. */
 		zfs_range_tree_clear(rt, txg, size);
 		zfs_range_tree_add(rt, txg, size);
+		/* #237: new missed writes need a new scan */
+		if (t == DTL_MISSING)
+			vd->vdev_dtl_parity_kept = B_FALSE;
 	}
 	mutex_exit(&vd->vdev_dtl_lock);
 }
@@ -3425,6 +3428,24 @@ vdev_dtl_should_excise(vdev_t *vd, boolean_t rebuild_done)
 		    spa_parity_busy(vd->vdev_spa)))
 			return (B_FALSE);
 
+		/*
+		 * I-PV (#237): on a parity set member, a healing scrub or
+		 * resilver (also after an offline/online) copies only live
+		 * blocks.  A range allocated and freed while the leaf missed
+		 * writes is held, so parity still holds its bytes, but this
+		 * leaf does not.  Keep the DTL until every record below its
+		 * end is released; a later scan excises it.  This scan did its
+		 * work: mark the leaf, so that vdev_resilver_needed() does not
+		 * start the next resilver at once (a resilver loop), and let
+		 * the parity code ask for one when the records are released.
+		 */
+		if (!spa_parity_settled(vd->vdev_spa, vdev_dtl_max(vd))) {
+			vd->vdev_dtl_parity_kept = B_TRUE;
+			spa_parity_note_dtl_kept(vd->vdev_spa,
+			    vdev_dtl_max(vd));
+			return (B_FALSE);
+		}
+
 		/* Resilver not initiated by attach */
 		if (vd->vdev_resilver_txg == 0)
 			return (B_TRUE);
@@ -3551,6 +3572,7 @@ vdev_dtl_reassess_impl(vdev_t *vd, uint64_t txg, uint64_t scrub_txg,
 			} else if (!wasempty) {
 				zfs_dbgmsg("DTL_MISSING is now empty");
 			}
+			vd->vdev_dtl_parity_kept = B_FALSE;
 		}
 		zfs_range_tree_vacate(vd->vdev_dtl[DTL_PARTIAL], NULL, NULL);
 		zfs_range_tree_walk(vd->vdev_dtl[DTL_MISSING],
@@ -3954,8 +3976,14 @@ vdev_resilver_needed(vdev_t *vd, uint64_t *minp, uint64_t *maxp)
 
 	if (vd->vdev_children == 0) {
 		mutex_enter(&vd->vdev_dtl_lock);
+		/*
+		 * #237: a leaf that a scan covered keeps its DTL while
+		 * parity records below its end are not released; another
+		 * resilver now would end the same way (a loop).
+		 */
 		if (!zfs_range_tree_is_empty(vd->vdev_dtl[DTL_MISSING]) &&
-		    vdev_writeable(vd)) {
+		    vdev_writeable(vd) && !(vd->vdev_dtl_parity_kept &&
+		    !spa_parity_settled(vd->vdev_spa, vdev_dtl_max(vd)))) {
 
 			thismin = vdev_dtl_min(vd);
 			thismax = vdev_dtl_max(vd);

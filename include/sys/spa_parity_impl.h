@@ -185,6 +185,8 @@ typedef struct spa_parity {
 	 * and by the sync thread before it.
 	 */
 	uint64_t	ps_event_pending;
+	/* #237: a leaf keeps its DTL up to this txg (ps_lock); 0 = none */
+	uint64_t	ps_dtl_kept_max;
 	hrtime_t	ps_event_last;
 	/* Capture tables. */
 	parity_txg_t	ps_txg[TXG_SIZE];
@@ -249,6 +251,8 @@ typedef struct spa_parity {
 
 /* Gating: a member pool stays one disk while it holds records. */
 boolean_t spa_parity_busy(spa_t *);
+boolean_t spa_parity_settled(spa_t *, uint64_t);
+void spa_parity_note_dtl_kept(spa_t *, uint64_t);
 boolean_t spa_parity_member_on_disk(spa_t *);
 void	spa_parity_txg_done(spa_t *);
 boolean_t spa_parity_expand_blocked(spa_t *);
