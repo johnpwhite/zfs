@@ -2085,6 +2085,7 @@ nobase_dist_datadir_zfs_tests_tests_SCRIPTS += \
 	functional/parity_set/parity_space_pos.ksh \
 	functional/parity_set/parity_throttle_pos.ksh \
 	functional/parity_set/parity_trim_pos.ksh \
+	functional/parity_set/parity_txg_root_import_pos.ksh \
 	functional/parity_set/parity_zdb_pos.ksh \
 	functional/pool_checkpoint/checkpoint_after_rewind.ksh \
 	functional/pool_checkpoint/checkpoint_bclone.ksh \

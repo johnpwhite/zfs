@@ -2882,6 +2882,35 @@ test_parity_apply_root(const char *pool)
 }
 
 /*
+ * --parity-txg-root <txg> (ZPS-216): print the root block checksum that the
+ * pool gives for txg (four hex words), or "unknown".
+ */
+static int
+test_parity_txg_root(const char *pool, uint64_t txg)
+{
+	nvlist_t *out = NULL;
+	uint64_t *ck;
+	uint_t n;
+	int error = lzc_parity_info_txg(pool, &txg, &out);
+
+	if (error != 0) {
+		(void) fprintf(stderr, "parity INFO of txg %llu failed: %s\n",
+		    (u_longlong_t)txg, strerror(error));
+		return (1);
+	}
+	if (nvlist_lookup_uint64_array(out, ZPARITY_TXG_CKSUM, &ck, &n) == 0 &&
+	    n == 4) {
+		(void) printf("%llx %llx %llx %llx\n", (u_longlong_t)ck[0],
+		    (u_longlong_t)ck[1], (u_longlong_t)ck[2],
+		    (u_longlong_t)ck[3]);
+	} else {
+		(void) printf("unknown\n");
+	}
+	fnvlist_free(out);
+	return (0);
+}
+
+/*
  * --parity-history-gap: the oldest record is newer than the txg after the
  * applied one (the txgs between had no record).  MAP and BLOCKS must still
  * serve the applied txg: a rebuild reads each surviving pool there.  Before
@@ -3552,6 +3581,8 @@ main(int argc, const char *argv[])
 	boolean_t parity_apply = B_FALSE;
 	boolean_t parity_apply_last = B_FALSE;
 	boolean_t parity_apply_root = B_FALSE;
+	boolean_t parity_txg_root = B_FALSE;
+	uint64_t root_txg = 0;
 	boolean_t parity_history_gap = B_FALSE;
 	boolean_t parity_blocks_read = B_FALSE;
 	boolean_t parity_readv = B_FALSE;
@@ -3613,6 +3644,18 @@ main(int argc, const char *argv[])
 	    strcmp(argv[1], "--parity-apply-root") == 0) {
 		pool = argv[2];
 		parity_apply_root = B_TRUE;
+	} else if (argc == 4 &&
+	    strcmp(argv[1], "--parity-txg-root") == 0) {
+		char *end;
+
+		pool = argv[2];
+		errno = 0;
+		root_txg = strtoull(argv[3], &end, 10);
+		if (errno != 0 || end == argv[3] || *end != '\0') {
+			(void) fprintf(stderr, "invalid txg\n");
+			exit(2);
+		}
+		parity_txg_root = B_TRUE;
 	} else if (argc == 3 &&
 	    strcmp(argv[1], "--parity-history-gap") == 0) {
 		pool = argv[2];
@@ -3709,6 +3752,9 @@ main(int argc, const char *argv[])
 		unexpected_failures = test_parity_apply_last(pool) != 0;
 	else if (parity_apply_root)
 		unexpected_failures = test_parity_apply_root(pool) != 0;
+	else if (parity_txg_root)
+		unexpected_failures =
+		    test_parity_txg_root(pool, root_txg) != 0;
 	else if (parity_history_gap)
 		unexpected_failures = test_parity_history_gap(pool) != 0;
 	else if (parity_blocks_read)
