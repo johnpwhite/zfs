@@ -11793,6 +11793,17 @@ spa_sync(spa_t *spa, uint64_t txg)
 		ASSERT0(spa->spa_vdev_removal->svr_bytes_done[txg & TXG_MASK]);
 	}
 
+	/*
+	 * A repair write that a free of this txg voided must end before
+	 * metaslab_sync_done() runs: with the free delay off (free space at
+	 * or below slop, a removing vdev, a RAID-Z expansion) the freed
+	 * range is allocatable from there on (#236, #252).  Every free of
+	 * this txg is done here, and vdev_sync_dispatch() below starts
+	 * metaslab_sync_done() on spa_sync_tq, so the barrier must come
+	 * first (vdev_sync_done() only waits for those tasks).
+	 */
+	spa_parity_repair_barrier(spa);
+
 	for (vd = txg_list_head(&spa->spa_vdev_txg_list, TXG_CLEAN(txg)); vd;
 	    vd = txg_list_next(&spa->spa_vdev_txg_list, vd, TXG_CLEAN(txg)))
 		vdev_sync_dispatch(vd, txg);
@@ -11823,14 +11834,6 @@ spa_sync(spa_t *spa, uint64_t txg)
 
 	/* A lagging consumer takes its per-txg state (and checks it). */
 	spa_lag_txg_synced(spa, txg);
-
-	/*
-	 * A repair write that a free of this txg voided must end before
-	 * metaslab_sync_done() runs: with the free delay off (free space at
-	 * or below slop, a removing vdev, a RAID-Z expansion) the freed
-	 * range is allocatable from there on (#236).
-	 */
-	spa_parity_repair_barrier(spa);
 
 	while ((vd = txg_list_remove(&spa->spa_vdev_txg_list, TXG_CLEAN(txg)))
 	    != NULL)

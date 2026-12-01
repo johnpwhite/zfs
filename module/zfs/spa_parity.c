@@ -61,6 +61,8 @@ uint64_t zfs_parity_test_auto_apply = 0;
  *     with the free delay off (#236), so a near-slop test can prove it.
  * 256: do not void the repair requests of a block when its free is held, so
  *     that a request stands as if a read made it after the hold (#218).
+ * 1024: at the repair barrier, log which range trees hold the range of each
+ *     voided write in flight and whether it is allocatable; never (#236).
  * 512: hold each repair write 10 s after its last check, so that a free voids
  *     it too late and only the repair barrier keeps the space (#236).
  */

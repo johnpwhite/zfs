@@ -2438,6 +2438,9 @@ request stands as if a read made it after the hold.
 .It Sy 512
 Hold each repair write for 10 seconds after its last check, so that a free
 voids it too late and only the repair barrier keeps the freed space.
+.It Sy 1024
+At the repair barrier, log which range trees of its metaslab hold the freed
+range of each cancelled repair write in flight, and whether it can be allocated.
 .El
 .
 .It Sy zfs_parity_throttle_event_ms Ns = Ns Sy 1000 Ns ms Pq uint

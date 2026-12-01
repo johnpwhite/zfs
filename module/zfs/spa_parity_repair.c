@@ -15,6 +15,7 @@
 #include <sys/spa_lag.h>
 #include <sys/spa_parity_impl.h>
 #include <sys/vdev_impl.h>
+#include <sys/metaslab_impl.h>
 #include <sys/vdev.h>
 #include <sys/zio.h>
 #include <sys/zio_checksum.h>
@@ -1354,6 +1355,73 @@ parity_test_write_delay(void)
 		delay(SEC_TO_TICK(3));
 }
 
+/*
+ * Test (bit 1024, #236): for each voided repair write that is still in
+ * flight, look into its metaslab (without loading it) and log which range
+ * trees hold the range, and whether it can be allocated now.  If it can, an
+ * open-context allocation could take the range before the late write lands.
+ * The barrier runs before metaslab_sync_done(), so the answer must be no.
+ */
+#define	PARITY_PROBE_MAX	4
+
+static void
+parity_barrier_probe(spa_t *spa, parity_repair_t *pr)
+{
+	blkptr_t bps[PARITY_PROBE_MAX];
+	uint_t n = 0;
+
+	mutex_enter(&pr->pr_lock);
+	for (parity_req_t *rq = avl_first(&pr->pr_by_id);
+	    rq != NULL && n < PARITY_PROBE_MAX;
+	    rq = AVL_NEXT(&pr->pr_by_id, rq)) {
+		if (rq->rq_inval_busy && !BP_IS_HOLE(&rq->rq_bp) &&
+		    !BP_IS_EMBEDDED(&rq->rq_bp) && !BP_IS_GANG(&rq->rq_bp))
+			bps[n++] = rq->rq_bp;
+	}
+	mutex_exit(&pr->pr_lock);
+
+	/*
+	 * Look into the metaslab without loading it (a load in syncing
+	 * context would rebuild ms_allocatable from the space map): say which
+	 * trees hold the range.  Only a loaded metaslab whose allocatable
+	 * tree holds it can hand it out now.  The caller is spa_sync(), which
+	 * holds the config lock as reader.
+	 */
+	for (uint_t i = 0; i < n; i++) {
+		const dva_t *dva = &bps[i].blk_dva[0];
+		uint64_t off = DVA_GET_OFFSET(dva);
+		uint64_t size = DVA_GET_ASIZE(dva);
+		vdev_t *vd = vdev_lookup_top(spa, DVA_GET_VDEV(dva));
+		metaslab_t *msp;
+		boolean_t loaded, alloc, freeing, freed, defer0, defer1;
+
+		if (vd == NULL || vd->vdev_ms == NULL ||
+		    (off >> vd->vdev_ms_shift) >= vd->vdev_ms_count)
+			continue;
+		msp = vd->vdev_ms[off >> vd->vdev_ms_shift];
+		mutex_enter(&msp->ms_lock);
+		loaded = msp->ms_loaded;
+		alloc = loaded && zfs_range_tree_contains(msp->ms_allocatable,
+		    off, size);
+		freeing = zfs_range_tree_contains(msp->ms_freeing, off, size);
+		freed = zfs_range_tree_contains(msp->ms_freed, off, size);
+		defer0 = zfs_range_tree_contains(msp->ms_defer[0], off, size);
+		defer1 = zfs_range_tree_contains(msp->ms_defer[1], off, size);
+		mutex_exit(&msp->ms_lock);
+
+		zfs_dbgmsg("parity barrier probe: spa=%s syncing=%llu "
+		    "birth=%llu dva=%llu:%llx ms=%llu loaded=%d freeing=%d "
+		    "freed=%d defer=%d/%d %s", spa_name(spa),
+		    (u_longlong_t)spa_syncing_txg(spa),
+		    (u_longlong_t)BP_GET_PHYSICAL_BIRTH(&bps[i]),
+		    (u_longlong_t)DVA_GET_VDEV(dva), (u_longlong_t)off,
+		    (u_longlong_t)msp->ms_id, loaded, freeing, freed, defer0,
+		    defer1, alloc ?
+		    "ALLOCATABLE while a voided write is in flight" :
+		    "not allocatable");
+	}
+}
+
 /* Wait for invalidated repair writes before the txg can reuse their space. */
 void
 spa_parity_repair_barrier(spa_t *spa)
@@ -1366,6 +1434,8 @@ spa_parity_repair_barrier(spa_t *spa)
 		return;
 	zfs_dbgmsg("parity repair barrier: %s waits for a voided write",
 	    spa_name(spa));
+	if (zfs_parity_test_inject & 1024)
+		parity_barrier_probe(spa, pr);
 	mutex_enter(&pr->pr_lock);
 	while (pr->pr_inval_busy > 0)
 		cv_wait(&pr->pr_cv, &pr->pr_lock);
