@@ -2066,6 +2066,7 @@ nobase_dist_datadir_zfs_tests_tests_SCRIPTS += \
 	functional/parity_set/parity_repair_errlog_pos.ksh \
 	functional/parity_set/parity_repair_free_race_pos.ksh \
 	functional/parity_set/parity_repair_mirror_pos.ksh \
+	functional/parity_set/parity_repair_gang_pos.ksh \
 	functional/parity_set/parity_repair_pos.ksh \
 	functional/parity_set/parity_repair_skip_sync_pos.ksh \
 	functional/parity_set/parity_repair_wait_pos.ksh \

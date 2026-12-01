@@ -464,10 +464,13 @@ parity_cksum_unchecked(enum zio_checksum cksum)
  * zio_checksum_verify_bp() (zio_checksum.c) does the check without a zio.  The
  * BP is not changed.  A gang header
  * has its own checksum type and size (as zio_checksum_error() does), and an
- * old header is shorter than a dynamic one.
+ * old header is shorter than a dynamic one.  On success, *vsizep (if not
+ * NULL) is the number of bytes that the checksum covered: only those bytes
+ * are verified.
  */
 static int
-parity_cksum_check(spa_t *spa, const blkptr_t *bp, abd_t *abd, size_t len)
+parity_cksum_check(spa_t *spa, const blkptr_t *bp, abd_t *abd, size_t len,
+    uint64_t *vsizep)
 {
 	enum zio_checksum cksum;
 	uint64_t size, old_size = SPA_OLD_GANGBLOCKSIZE;
@@ -502,15 +505,21 @@ parity_cksum_check(spa_t *spa, const blkptr_t *bp, abd_t *abd, size_t len)
 		return (SET_ERROR(EINVAL));
 
 	error = zio_checksum_verify_bp(spa, bp, cksum, abd, size, 0);
-	if (error != 0 && BP_IS_GANG(bp) && size > old_size)
+	if (error != 0 && BP_IS_GANG(bp) && size > old_size) {
+		/* An old (short) header in a pool with dynamic headers. */
 		error = zio_checksum_verify_bp(spa, bp, cksum, abd, old_size,
 		    0);
+		if (error == 0)
+			size = old_size;
+	}
+	if (error == 0 && vsizep != NULL)
+		*vsizep = size;
 	return (error);
 }
 
-int
-spa_parity_bp_verify(spa_t *spa, const blkptr_t *bp, const void *buf,
-    size_t len)
+static int
+parity_bp_verify_size(spa_t *spa, const blkptr_t *bp, const void *buf,
+    size_t len, uint64_t *vsizep)
 {
 	abd_t *abd;
 	int error;
@@ -520,9 +529,16 @@ spa_parity_bp_verify(spa_t *spa, const blkptr_t *bp, const void *buf,
 	/* The embedded checksum of a gang header is computed in place. */
 	abd = abd_alloc_for_io(len, B_FALSE);
 	abd_copy_from_buf(abd, buf, len);
-	error = parity_cksum_check(spa, bp, abd, len);
+	error = parity_cksum_check(spa, bp, abd, len, vsizep);
 	abd_free(abd);
 	return (error);
+}
+
+int
+spa_parity_bp_verify(spa_t *spa, const blkptr_t *bp, const void *buf,
+    size_t len)
+{
+	return (parity_bp_verify_size(spa, bp, buf, len, NULL));
 }
 
 /*
@@ -858,9 +874,19 @@ spa_parity_repair_wait(spa_t *spa, zio_t *zio, uint64_t request)
 		len = rq->rq_sync_len;
 		mutex_exit(&pr->pr_lock);
 
+		/*
+		 * Copy into the read exactly the bytes that the checksum
+		 * covered (#213): a gang header is verified at its dynamic
+		 * size, or at the old size for an old header.
+		 */
+		uint64_t vsize = 0;
+
 		spa_config_enter(spa, SCL_STATE, FTAG, RW_READER);
-		error = spa_parity_bp_verify(spa, &snap.rq_bp, data, len);
+		error = parity_bp_verify_size(spa, &snap.rq_bp, data, len,
+		    &vsize);
 		spa_config_exit(spa, SCL_STATE, FTAG);
+		if (error == 0 && !BP_IS_GANG(&snap.rq_bp))
+			vsize = snap.rq_psize;
 
 		mutex_enter(&pr->pr_lock);
 		if (error != 0 || rq->rq_invalid) {
@@ -882,7 +908,7 @@ spa_parity_repair_wait(spa_t *spa, zio_t *zio, uint64_t request)
 			continue;
 		}
 
-		if (snap.rq_psize > zio->io_size) {
+		if (vsize == 0 || vsize > zio->io_size || vsize > len) {
 			parity_req_idle(pr, rq);
 			rq->rq_sync_waiting = B_FALSE;
 			rq->rq_sync_answered = B_FALSE;
@@ -912,7 +938,19 @@ spa_parity_repair_wait(spa_t *spa, zio_t *zio, uint64_t request)
 			mutex_exit(&pr->pr_lock);
 			return (B_FALSE);
 		}
-		abd_copy_from_buf_off(zio->io_abd, data, 0, snap.rq_psize);
+		abd_copy_from_buf_off(zio->io_abd, data, 0, vsize);
+		/*
+		 * An old header passed only at the old size: the gang node must
+		 * follow only that many block pointers, as zio_checksum_error()
+		 * sets it for a read that did not need a repair.
+		 */
+		if (BP_IS_GANG(&snap.rq_bp) && vsize < zio->io_size &&
+		    zio->io_child_type == ZIO_CHILD_GANG &&
+		    zio->io_private != NULL) {
+			zio_gang_node_t *gn = zio->io_private;
+
+			gn->gn_gangblocksize = vsize;
+		}
 
 		/* Keep a copy until the self-heal zio ends. */
 		write_abd = abd_alloc_for_io(len, B_FALSE);
@@ -1244,7 +1282,7 @@ parity_repair_locked(spa_t *spa, parity_repair_t *pr, uint64_t request,
 
 	abd = abd_alloc_for_io(len, B_FALSE);
 	abd_copy_from_buf(abd, buf, len);
-	error = parity_cksum_check(spa, &snap.rq_bp, abd, len);
+	error = parity_cksum_check(spa, &snap.rq_bp, abd, len, NULL);
 	if (error == ECKSUM) {
 		/* Wrong bytes: write nothing, keep the request. */
 		atomic_inc_64(&spa->spa_parity->ps_stat_repair_rejected);
