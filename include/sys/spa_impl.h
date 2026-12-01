@@ -622,9 +622,9 @@ spa_lag_delay(spa_t *spa)
 }
 
 static inline int
-spa_lag_wait(spa_t *spa)
+spa_lag_wait(spa_t *spa, boolean_t intr)
 {
-	return (spa_lag_active(spa) ? spa_lag_wait_impl(spa) : 0);
+	return (spa_lag_active(spa) ? spa_lag_wait_impl(spa, intr) : 0);
 }
 
 static inline boolean_t

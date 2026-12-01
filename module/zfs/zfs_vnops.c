@@ -884,7 +884,7 @@ zfs_write(znode_t *zp, zfs_uio_t *uio, int ioflag, cred_t *cr)
 		dmu_tx_hold_write_by_dnode(tx, DB_DNODE(db), woff, nbytes);
 		DB_DNODE_EXIT(db);
 		zfs_sa_upgrade_txholds(tx, zp);
-		error = dmu_tx_assign(tx, DMU_TX_WAIT);
+		error = dmu_tx_assign(tx, DMU_TX_WAIT | DMU_TX_INTR);
 		if (error) {
 			dmu_tx_abort(tx);
 			if (abuf != NULL)

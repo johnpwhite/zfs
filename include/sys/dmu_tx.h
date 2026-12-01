@@ -77,6 +77,9 @@ struct dmu_tx {
 	/* whether dmu_tx_wait() should return on suspend */
 	boolean_t tx_break_on_suspend;
 
+	/* DMU_TX_INTR: a signal may end a lagging-consumer wait. */
+	boolean_t tx_intr;
+
 	int tx_err;
 };
 

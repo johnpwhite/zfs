@@ -1001,13 +1001,15 @@ spa_lag_delay_impl(spa_t *spa)
  * parity_onstall=wait, hard limit: the writer waits.  The release is forced
  * each second, and a txg is kicked so that the forced release runs at once
  * (an idle pool would wait for the txg timeout), so the wait ends soon after
- * the outside has applied records.  A signal ends the wait: the daemon may be
- * down, and the writer must be killable.  Returns EINTR then, and the caller
- * returns it to the writer.
+ * the outside has applied records.  With intr (DMU_TX_INTR: a caller that can
+ * return EINTR to user space), a signal ends the wait: the daemon may be down,
+ * and the writer must be killable.  Returns EINTR then.  Without intr the wait
+ * ignores signals: the ZIL and other callers treat an assign error as fatal
+ * (#217).
  * Called from dmu_tx_wait(), never from a sync task or the sync thread.
  */
 int
-spa_lag_wait_impl(spa_t *spa)
+spa_lag_wait_impl(spa_t *spa, boolean_t intr)
 {
 	spa_lag_t *lag;
 	int i;
@@ -1026,8 +1028,14 @@ spa_lag_wait_impl(spa_t *spa)
 				lag->sl_ops->slo_force(lag->sl_arg);
 			txg_kick(spa_get_dsl(spa), spa_syncing_txg(spa) + 1);
 			mutex_enter(&lag->sl_wait_lock);
-			r = cv_timedwait_sig(&lag->sl_wait_cv,
-			    &lag->sl_wait_lock, ddi_get_lbolt() + hz);
+			if (intr) {
+				r = cv_timedwait_sig(&lag->sl_wait_cv,
+				    &lag->sl_wait_lock, ddi_get_lbolt() + hz);
+			} else {
+				(void) cv_timedwait(&lag->sl_wait_cv,
+				    &lag->sl_wait_lock, ddi_get_lbolt() + hz);
+				r = 1;
+			}
 			mutex_exit(&lag->sl_wait_lock);
 			if (r == 0)	/* a signal */
 				return (SET_ERROR(EINTR));

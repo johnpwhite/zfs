@@ -1259,7 +1259,9 @@ dmu_tx_assign(dmu_tx_t *tx, dmu_tx_flag_t flags)
 	int err;
 
 	ASSERT0(tx->tx_txg);
-	ASSERT0(flags & ~(DMU_TX_WAIT | DMU_TX_NOTHROTTLE | DMU_TX_SUSPEND));
+	ASSERT0(flags & ~(DMU_TX_WAIT | DMU_TX_NOTHROTTLE | DMU_TX_SUSPEND |
+	    DMU_TX_INTR));
+	tx->tx_intr = (flags & DMU_TX_INTR) != 0;
 	IMPLY(flags & DMU_TX_SUSPEND, flags & DMU_TX_WAIT);
 	ASSERT(!dsl_pool_sync_context(tx->tx_pool));
 
@@ -1346,6 +1348,7 @@ dmu_tx_assign(dmu_tx_t *tx, dmu_tx_flag_t flags)
 			 * lagging consumer (parity_onstall=wait).
 			 */
 			ASSERT3S(err, ==, EINTR);
+			ASSERT(tx->tx_intr);
 			return (err);
 		}
 
@@ -1421,7 +1424,7 @@ dmu_tx_wait_impl(dmu_tx_t *tx)
 		 * wait, the writer waits until the consumer has caught up.
 		 */
 		if (tx->tx_objset != NULL)
-			error = spa_lag_wait(spa);
+			error = spa_lag_wait(spa, tx->tx_intr);
 		if (error != 0) {
 			/* tx_wait_dirty stays set: the caller gives up. */
 			return (error);

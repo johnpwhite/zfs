@@ -293,6 +293,13 @@ typedef enum {
 	 * assignment, regardless of the value of the failmode= property.
 	 */
 	DMU_TX_SUSPEND		= (1 << 2),
+
+	/*
+	 * A signal may end a wait at the hard limit of a lagging consumer
+	 * (parity_onstall=wait): dmu_tx_assign() then returns EINTR.  Only
+	 * callers that can return EINTR to user space set this.
+	 */
+	DMU_TX_INTR		= (1 << 3),
 } dmu_tx_flag_t;
 
 void byteswap_uint64_array(void *buf, size_t size);

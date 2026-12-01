@@ -249,7 +249,7 @@ void	spa_lag_free_held(spa_t *, const blkptr_t *, dmu_tx_t *);
  * callers use the inline wrappers without "_impl" (sys/spa_impl.h).
  */
 hrtime_t spa_lag_delay_impl(spa_t *);
-int	spa_lag_wait_impl(spa_t *);
+int	spa_lag_wait_impl(spa_t *, boolean_t);
 boolean_t spa_lag_free_pause_impl(spa_t *);
 uint64_t spa_lag_max_records(spa_t *);
 uint64_t spa_lag_max_held(spa_t *);
