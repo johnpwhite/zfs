@@ -23,6 +23,7 @@
 #include <sys/zio_checksum.h>
 #include <sys/zil.h>
 #include <sys/abd.h>
+#include <sys/vdev_impl.h>
 #include <zfs_fletcher.h>
 
 /*
@@ -421,15 +422,18 @@ zio_checksum_compute(zio_t *zio, enum zio_checksum checksum,
 	}
 }
 
-int
-zio_checksum_error_impl(zio_t *zio, enum zio_checksum checksum, abd_t *abd,
+/*
+ * Verify the checksum of abd.  bp is the block pointer, or NULL for a block
+ * whose checksum is in the zio_eck_t at ieck.
+ */
+static int
+zio_checksum_error_common(spa_t *spa, const blkptr_t *bp,
+    const zio_eck_t *ieck, enum zio_checksum checksum, abd_t *abd,
     uint64_t size, uint64_t offset, zio_bad_cksum_t *info)
 {
 	zio_checksum_info_t *ci = &zio_checksum_table[checksum];
 	zio_cksum_t actual_cksum, expected_cksum;
 	zio_eck_t eck;
-	spa_t *spa = zio->io_spa;
-	const blkptr_t *bp = zio->io_bp;
 	int byteswap;
 
 	if (checksum >= ZIO_CHECKSUM_FUNCTIONS || ci->ci_func[0] == NULL)
@@ -499,8 +503,8 @@ zio_checksum_error_impl(zio_t *zio, enum zio_checksum checksum, abd_t *abd,
 			byteswap_uint64_array(&expected_cksum,
 			    sizeof (zio_cksum_t));
 		}
-	} else if (zio->io_bp == NULL) {
-		eck = *(zio_eck_t *)(zio->io_private);
+	} else if (bp == NULL) {
+		eck = *ieck;
 		byteswap = (eck.zec_magic == BSWAP_64(ZEC_MAGIC));
 		expected_cksum = eck.zec_cksum;
 		ci->ci_func[byteswap](abd, size,
@@ -548,6 +552,135 @@ zio_checksum_error_impl(zio_t *zio, enum zio_checksum checksum, abd_t *abd,
 		return (SET_ERROR(ECKSUM));
 
 	return (0);
+}
+
+int
+zio_checksum_error_impl(zio_t *zio, enum zio_checksum checksum, abd_t *abd,
+    uint64_t size, uint64_t offset, zio_bad_cksum_t *info)
+{
+	return (zio_checksum_error_common(zio->io_spa, zio->io_bp,
+	    zio->io_bp == NULL ? zio->io_private : NULL, checksum, abd, size,
+	    offset, info));
+}
+
+/*
+ * The size of the dynamic gang header of bp: the smallest
+ * vdev_gang_header_psize() of the vdevs that hold its DVAs.  Return 0 when
+ * no DVA names a known top-level vdev.  The caller holds a config lock as
+ * reader, so the vdev tree cannot change.
+ */
+static uint64_t
+zio_checksum_gang_header_psize(spa_t *spa, const blkptr_t *bp)
+{
+	uint64_t gsize = 0;
+
+	ASSERT(spa_config_held(spa, SCL_ALL, RW_READER));
+
+	for (int d = 0; d < BP_GET_NDVAS(bp); d++) {
+		uint64_t id = DVA_GET_VDEV(&bp->blk_dva[d]);
+		vdev_t *vd = NULL;
+
+		if (id < spa->spa_root_vdev->vdev_children)
+			vd = vdev_lookup_top(spa, id);
+		if (vd == NULL)
+			continue;
+		uint64_t psize = vdev_gang_header_psize(vd);
+		if (gsize == 0 || psize < gsize)
+			gsize = psize;
+	}
+	return (gsize);
+}
+
+/*
+ * Verify a block in its on-disk form against its block pointer, for a caller
+ * that has no zio.  abd holds the first len bytes of the block as they are on
+ * disk, not decompressed and not decrypted.  The helper decides how many of
+ * them the checksum covers:
+ *
+ * - A block that is not a gang block: BP_GET_PSIZE(bp) bytes.
+ * - A gang block: its gang header.  When the pool has the dynamic_gang_header
+ *   feature, first the smallest vdev_gang_header_psize() of the vdevs of the
+ *   DVAs (as zio_checksum_error() does); then SPA_OLD_GANGBLOCKSIZE, because
+ *   a pool with that feature can still hold an old short header.
+ *
+ * *vsizep, when not NULL, is set to the size that the checksum covered (on
+ * failure, the last size tried).  A label checksum has no block pointer and
+ * is not verified here.
+ *
+ * Return 0 when the checksum matches, ECKSUM when it does not, ENOTSUP when
+ * the block has no checksum (off or noparity), and EINVAL for a bad input: a
+ * NULL spa, bp or abd, a hole, an embedded block, a checksum or compression
+ * value that is out of range or not usable in a block pointer, or len
+ * smaller than the size to verify, or len larger than abd.  The helper never
+ * asserts on its input.
+ *
+ * Locking contract: for a gang block of a pool with dynamic_gang_header, the
+ * helper reads the vdev tree.  The caller must then hold a config lock as
+ * reader (any of SCL_ALL; SCL_STATE is enough, because a change of the vdev
+ * tree needs the SCL_ALL writer).  The helper takes no config lock itself:
+ * spa_config_held() cannot tell which thread holds a lock, and a config lock
+ * entered in a zio done callback can deadlock.  The helper asserts the
+ * contract; this is a caller rule, not an input check.
+ */
+int
+zio_checksum_verify_bp(spa_t *spa, const blkptr_t *bp, abd_t *abd,
+    uint64_t len, uint64_t *vsizep)
+{
+	enum zio_checksum checksum;
+	uint64_t size, gsize;
+	int error;
+
+	if (vsizep != NULL)
+		*vsizep = 0;
+	if (spa == NULL || bp == NULL || abd == NULL)
+		return (SET_ERROR(EINVAL));
+	if (len > abd_get_size(abd))
+		return (SET_ERROR(EINVAL));
+	if (BP_IS_HOLE(bp) || BP_IS_EMBEDDED(bp))
+		return (SET_ERROR(EINVAL));
+	if (BP_GET_COMPRESS(bp) >= ZIO_COMPRESS_FUNCTIONS ||
+	    BP_GET_CHECKSUM(bp) >= ZIO_CHECKSUM_FUNCTIONS)
+		return (SET_ERROR(EINVAL));
+
+	checksum = BP_IS_GANG(bp) ? ZIO_CHECKSUM_GANG_HEADER :
+	    BP_GET_CHECKSUM(bp);
+	if (checksum == ZIO_CHECKSUM_OFF || checksum == ZIO_CHECKSUM_NOPARITY)
+		return (SET_ERROR(ENOTSUP));
+	if (checksum == ZIO_CHECKSUM_INHERIT || checksum == ZIO_CHECKSUM_ON ||
+	    checksum == ZIO_CHECKSUM_LABEL ||
+	    (checksum == ZIO_CHECKSUM_GANG_HEADER && !BP_IS_GANG(bp)) ||
+	    zio_checksum_table[checksum].ci_func[0] == NULL)
+		return (SET_ERROR(EINVAL));
+
+	if (!BP_IS_GANG(bp)) {
+		size = BP_GET_PSIZE(bp);
+		if (len < size)
+			return (SET_ERROR(EINVAL));
+		if (vsizep != NULL)
+			*vsizep = size;
+		return (zio_checksum_error_common(spa, bp, NULL, checksum, abd,
+		    size, 0, NULL));
+	}
+
+	if (len < SPA_OLD_GANGBLOCKSIZE)
+		return (SET_ERROR(EINVAL));
+	error = SET_ERROR(ECKSUM);
+	gsize = spa_dynamic_gang_header(spa) ?
+	    zio_checksum_gang_header_psize(spa, bp) : 0;
+	if (gsize > len)
+		return (SET_ERROR(EINVAL));
+	if (gsize > SPA_OLD_GANGBLOCKSIZE) {
+		if (vsizep != NULL)
+			*vsizep = gsize;
+		error = zio_checksum_error_common(spa, bp, NULL, checksum, abd,
+		    gsize, 0, NULL);
+		if (error == 0)
+			return (0);
+	}
+	if (vsizep != NULL)
+		*vsizep = SPA_OLD_GANGBLOCKSIZE;
+	return (zio_checksum_error_common(spa, bp, NULL, checksum, abd,
+	    SPA_OLD_GANGBLOCKSIZE, 0, NULL));
 }
 
 int
@@ -620,26 +753,18 @@ zio_checksum_templates_free(spa_t *spa)
 }
 
 /*
- * Check a buffer against a block pointer, or an embedded label checksum, for
- * a caller that has no zio (the parity set ioctls).  zio_checksum_error_impl()
- * reads only io_spa and io_bp (and io_private when there is no bp and the
- * checksum is not embedded), so a zeroed zio that holds these is enough.  The
- * bp can be NULL for a label checksum.  size is the size the checksum covers.
+ * The parity set: verify the embedded label checksum of a buffer that was read
+ * at physical offset "offset" (the verifier is the offset).  Like
+ * zio_checksum_verify_bp(), it needs no zio.
  */
 int
-zio_checksum_verify_bp(spa_t *spa, const blkptr_t *bp,
-    enum zio_checksum checksum, abd_t *abd, uint64_t size, uint64_t offset)
+zio_checksum_verify_label(spa_t *spa, abd_t *abd, uint64_t size,
+    uint64_t offset)
 {
-	zio_t *zio = kmem_zalloc(sizeof (zio_t), KM_SLEEP);
-	int error;
-
-	zio->io_spa = spa;
-	zio->io_bp = (blkptr_t *)bp;
-	zio->io_offset = offset;
-	error = zio_checksum_error_impl(zio, checksum, abd, size, offset,
-	    NULL);
-	kmem_free(zio, sizeof (zio_t));
-	return (error);
+	if (spa == NULL || abd == NULL || size > abd_get_size(abd))
+		return (SET_ERROR(EINVAL));
+	return (zio_checksum_error_common(spa, NULL, NULL, ZIO_CHECKSUM_LABEL,
+	    abd, size, offset, NULL));
 }
 
 /*

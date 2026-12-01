@@ -2332,8 +2332,7 @@ parity_label_cksum_ok(spa_t *spa, const uint8_t *p, uint64_t size,
 
 	memcpy(copy, p, size);
 	abd = abd_get_from_buf(copy, size);
-	error = zio_checksum_verify_bp(spa, NULL, ZIO_CHECKSUM_LABEL, abd,
-	    size, phys_off);
+	error = zio_checksum_verify_label(spa, abd, size, phys_off);
 	abd_free(abd);
 	vmem_free(copy, size);
 	return (error == 0);

@@ -472,61 +472,30 @@ parity_cksum_unchecked(enum zio_checksum cksum)
 }
 
 /*
- * The checksum of a block pointer over bytes that are not in a zio.
- *
- * zio_checksum_verify_bp() (zio_checksum.c) does the check without a zio.  The
- * BP is not changed.  A gang header
- * has its own checksum type and size (as zio_checksum_error() does), and an
- * old header is shorter than a dynamic one.  On success, *vsizep (if not
- * NULL) is the number of bytes that the checksum covered: only those bytes
- * are verified.
+ * The checksum of a block pointer over bytes that are not in a zio:
+ * zio_checksum_verify_bp() (shared with the async mirror) does it, with the
+ * gang header size rule inside (the dynamic size, then the old one).  The
+ * caller holds a config lock as reader, which that rule needs.  A block with
+ * no checksum gets EINVAL here, as before.  On success, *vsizep (if not NULL)
+ * is the number of bytes that the checksum covered: only those bytes are
+ * verified.
  */
 static int
 parity_cksum_check(spa_t *spa, const blkptr_t *bp, abd_t *abd, size_t len,
     uint64_t *vsizep)
 {
-	enum zio_checksum cksum;
-	uint64_t size, old_size = SPA_OLD_GANGBLOCKSIZE;
+	uint64_t vsize = 0;
 	int error;
 
 	if (BP_IS_HOLE(bp) || BP_IS_EMBEDDED(bp))
 		return (SET_ERROR(EINVAL));
-	if (BP_IS_GANG(bp)) {
-		cksum = ZIO_CHECKSUM_GANG_HEADER;
-		size = old_size;
-		if (spa_dynamic_gang_header(spa)) {
-			size = UINT64_MAX;
-			for (int d = 0; d < BP_GET_NDVAS(bp); d++) {
-				vdev_t *vd = vdev_lookup_top(spa,
-				    DVA_GET_VDEV(&bp->blk_dva[d]));
-
-				if (vd == NULL)
-					return (SET_ERROR(EINVAL));
-				size = MIN(size, vdev_gang_header_psize(vd));
-			}
-		}
-	} else {
-		cksum = BP_GET_CHECKSUM(bp);
-		size = BP_GET_PSIZE(bp);
-		if (parity_cksum_unchecked(cksum))
-			return (SET_ERROR(EINVAL));
-	}
-	if (cksum >= ZIO_CHECKSUM_FUNCTIONS ||
-	    zio_checksum_table[cksum].ci_func[0] == NULL)
+	if (!BP_IS_GANG(bp) && parity_cksum_unchecked(BP_GET_CHECKSUM(bp)))
 		return (SET_ERROR(EINVAL));
-	if (len < size)
-		return (SET_ERROR(EINVAL));
-
-	error = zio_checksum_verify_bp(spa, bp, cksum, abd, size, 0);
-	if (error != 0 && BP_IS_GANG(bp) && size > old_size) {
-		/* An old (short) header in a pool with dynamic headers. */
-		error = zio_checksum_verify_bp(spa, bp, cksum, abd, old_size,
-		    0);
-		if (error == 0)
-			size = old_size;
-	}
+	error = zio_checksum_verify_bp(spa, bp, abd, len, &vsize);
+	if (error == ENOTSUP)
+		error = SET_ERROR(EINVAL);
 	if (error == 0 && vsizep != NULL)
-		*vsizep = size;
+		*vsizep = vsize;
 	return (error);
 }
 
